@@ -21,6 +21,7 @@ class MainActivity : ComponentActivity() {
         tab.intValue = intent.getIntExtra("tab", 0)
         Notifier.ensureChannels(this)
         DigestMaker.schedule(this)
+        Updater.check(this, quiet = true)
         setContent { WaTheme { App(tick.intValue, tab) { tick.intValue++ } } }
     }
 

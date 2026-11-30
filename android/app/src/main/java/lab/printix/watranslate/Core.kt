@@ -25,6 +25,17 @@ object Prefs {
     fun hideWa(c: Context) = sp(c).getBoolean("hide_wa", false)
     fun setHideWa(c: Context, v: Boolean) = sp(c).edit().putBoolean("hide_wa", v).apply()
 
+    /** Apps where auto-translate was seen / switched off. */
+    fun autoSeenApps(c: Context): Set<String> = sp(c).getStringSet("auto_seen", emptySet())!!.toSet()
+    fun addAutoSeenApp(c: Context, pkg: String) {
+        val cur = autoSeenApps(c); if (pkg in cur) return
+        sp(c).edit().putStringSet("auto_seen", cur + pkg).apply()
+    }
+    fun autoOffApps(c: Context): Set<String> = sp(c).getStringSet("auto_off", emptySet())!!.toSet()
+    fun setAutoApp(c: Context, pkg: String, on: Boolean) {
+        val cur = autoOffApps(c)
+        sp(c).edit().putStringSet("auto_off", if (on) cur - pkg else cur + pkg).apply()
+    }
     fun autoMode(c: Context) = sp(c).getBoolean("auto_mode", false)
     fun setAutoMode(c: Context, v: Boolean) = sp(c).edit().putBoolean("auto_mode", v).apply()
     fun bubbleOnlyWa(c: Context) = sp(c).getBoolean("bubble_only_wa", false)

@@ -120,9 +120,16 @@ class ScreenService : AccessibilityService() {
         if (!Prefs.autoMode(this) || panel != null) { clearLabels(); return }
         if (pkg == packageName) return
         when (e.eventType) {
-            AccessibilityEvent.TYPE_VIEW_SCROLLED, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
-                scanGen++; clearLabels()
+            AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
+                scanGen++
+                val l = labels
+                val dy = if (android.os.Build.VERSION.SDK_INT >= 28) e.scrollDeltaY else 0
+                val dx = if (android.os.Build.VERSION.SDK_INT >= 28) e.scrollDeltaX else 0
+                if (l != null && (dy != 0 || dx != 0) && dy != -1) {
+                    l.translationY -= dy; l.translationX -= dx   // labels ride along with the text
+                } else clearLabels()
             }
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> { scanGen++; clearLabels() }
         }
         if (excluded(pkg)) { if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) clearLabels(); return }
         main.removeCallbacks(scanRun)
@@ -136,7 +143,7 @@ class ScreenService : AccessibilityService() {
         if (scanBusy) { scanAgain = true; return }
         val root = rootInActiveWindow ?: return
         val pkg = root.packageName?.toString() ?: return
-        if (excluded(pkg)) { clearLabels(); return }
+        if (excluded(pkg) || pkg in Prefs.autoOffApps(this)) { clearLabels(); return }
 
         val spots = mutableListOf<Spot>()
         val screenH = resources.displayMetrics.heightPixels
@@ -153,6 +160,7 @@ class ScreenService : AccessibilityService() {
         }
         walk(root, 0)
         if (spots.isEmpty()) { clearLabels(); return }
+        Prefs.addAutoSeenApp(this, pkg)
 
         val gen = scanGen
         scanBusy = true
@@ -172,7 +180,7 @@ class ScreenService : AccessibilityService() {
             }
             main.post {
                 scanBusy = false
-                if (gen == scanGen && Prefs.autoMode(this) && panel == null) drawLabels(spots, known)
+                if (gen == scanGen && Prefs.autoMode(this) && panel == null) prepareAndDraw(spots, known, gen)
                 if (scanAgain || texts.size > known.size && missing.size == 40) { scanAgain = false; main.postDelayed(scanRun, 300) }
             }
         }
@@ -180,28 +188,103 @@ class ScreenService : AccessibilityService() {
 
     private var lastSig = 0
 
-    private fun drawLabels(spots: List<Spot>, tr: Map<String, String>) {
-        val sig = spots.filter { tr.containsKey(it.text) }.joinToString("|") { "${it.text}@${it.rect.toShortString()}" }.hashCode()
-        if (labels != null && sig == lastSig) return   // same screen — keep labels, no flicker
-        lastSig = sig
+    private data class Look(val bg: Int, val fg: Int)
+
+    /** Same screen → keep labels. Otherwise hide ours, take a screenshot, match colours, draw. */
+    private fun prepareAndDraw(spots: List<Spot>, tr: Map<String, String>, gen: Int) {
+        val shown = spots.filter { !tr[it.text].isNullOrBlank() }
+        if (shown.isEmpty()) { clearLabels(); return }
+        val sig = shown.joinToString("|") { "${it.text}@${it.rect.toShortString()}" }.hashCode()
+        if (labels != null && sig == lastSig && labels?.translationY == 0f && labels?.translationX == 0f) return
+        labels?.visibility = View.INVISIBLE
+        val draw = { looks: Map<Spot, Look> ->
+            if (gen == scanGen && panel == null) { drawLabels(shown, tr, looks); lastSig = sig }
+        }
+        if (android.os.Build.VERSION.SDK_INT < 30) { draw(emptyMap()); return }
+        main.postDelayed({
+            try {
+                takeScreenshot(android.view.Display.DEFAULT_DISPLAY, mainExecutor,
+                    object : TakeScreenshotCallback {
+                        override fun onSuccess(res: ScreenshotResult) {
+                            val looks = try {
+                                val hw = android.graphics.Bitmap.wrapHardwareBuffer(res.hardwareBuffer, res.colorSpace)
+                                val bmp = hw?.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                                res.hardwareBuffer.close()
+                                if (bmp == null) emptyMap() else shown.associateWith { sample(bmp, it.rect) }.also { bmp.recycle() }
+                            } catch (_: Exception) { emptyMap() }
+                            draw(looks)
+                        }
+                        override fun onFailure(code: Int) { draw(emptyMap()) }
+                    })
+            } catch (_: Exception) { draw(emptyMap()) }
+        }, 90)
+    }
+
+    /** Background = most common colour on the edges of the text box; text = the most different colour inside. */
+    private fun sample(b: android.graphics.Bitmap, r0: Rect): Look {
+        val r = Rect(r0.left.coerceIn(0, b.width - 1), r0.top.coerceIn(0, b.height - 1),
+            r0.right.coerceIn(1, b.width), r0.bottom.coerceIn(1, b.height))
+        if (r.width() < 2 || r.height() < 2) return Look(0xFF111B21.toInt(), 0xFFE9EDEF.toInt())
+        val edge = HashMap<Int, Int>()
+        val all = ArrayList<Int>()
+        val sx = maxOf(1, r.width() / 24); val sy = maxOf(1, r.height() / 10)
+        var y = r.top
+        while (y < r.bottom) {
+            var x = r.left
+            while (x < r.right) {
+                val px = b.getPixel(x, y)
+                all.add(px)
+                if (y == r.top || y + sy >= r.bottom || x == r.left || x + sx >= r.right) {
+                    val q = px and 0xF0F0F0
+                    edge[q] = (edge[q] ?: 0) + 1
+                }
+                x += sx
+            }
+            y += sy
+        }
+        val bgQ = edge.maxByOrNull { it.value }?.key ?: 0
+        val bg = all.filter { (it and 0xF0F0F0) == bgQ }.let { list ->
+            if (list.isEmpty()) bgQ or 0xFF000000.toInt() else {
+                var rr = 0L; var gg = 0L; var bb = 0L
+                list.forEach { rr += (it shr 16) and 255; gg += (it shr 8) and 255; bb += it and 255 }
+                android.graphics.Color.rgb((rr / list.size).toInt(), (gg / list.size).toInt(), (bb / list.size).toInt())
+            }
+        }
+        fun dist(a: Int, c: Int): Int {
+            val dr = ((a shr 16) and 255) - ((c shr 16) and 255)
+            val dg = ((a shr 8) and 255) - ((c shr 8) and 255)
+            val db = (a and 255) - (c and 255)
+            return dr * dr + dg * dg + db * db
+        }
+        var fg = all.maxByOrNull { dist(it, bg) } ?: 0
+        if (dist(fg, bg) < 60 * 60) {
+            val lum = 0.299 * ((bg shr 16) and 255) + 0.587 * ((bg shr 8) and 255) + 0.114 * (bg and 255)
+            fg = if (lum > 140) 0xFF111111.toInt() else 0xFFF0F0F0.toInt()
+        }
+        return Look(bg or 0xFF000000.toInt(), fg or 0xFF000000.toInt())
+    }
+
+    private fun drawLabels(spots: List<Spot>, tr: Map<String, String>, looks: Map<Spot, Look>) {
         clearLabels()
         val frame = android.widget.FrameLayout(ui)
+        val px1sp = resources.displayMetrics.scaledDensity
         for (s in spots) {
             val ru = tr[s.text] ?: continue
-            val minH = dp(18)
-            val h = maxOf(s.rect.height(), minH)
+            val look = looks[s] ?: Look(0xF0102A22.toInt(), 0xFFE9EDEF.toInt())
+            val h = maxOf(s.rect.height(), dp(14))
+            val maxSp = ((h * 0.72f) / px1sp).toInt().coerceIn(8, 18)
             val tv = TextView(ui).apply {
                 text = ru
-                setTextColor(0xFFE9EDEF.toInt())
+                setTextColor(look.fg)
+                setBackgroundColor(look.bg)
                 textDirection = View.TEXT_DIRECTION_LTR
                 gravity = Gravity.CENTER_VERTICAL or Gravity.START
-                setPadding(dp(4), 0, dp(4), 0)
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(6).toFloat(); setColor(0xF0102A22.toInt()); setStroke(dp(1), 0x6625D366)
-                }
-                setAutoSizeTextTypeUniformWithConfiguration(7, 16, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+                setPadding(dp(1), 0, dp(1), 0)
+                includeFontPadding = false
+                setLineSpacing(0f, 0.92f)
+                setAutoSizeTextTypeUniformWithConfiguration(7, maxOf(8, maxSp), 1, android.util.TypedValue.COMPLEX_UNIT_SP)
             }
-            val lp = android.widget.FrameLayout.LayoutParams(maxOf(s.rect.width(), dp(40)), h).apply {
+            val lp = android.widget.FrameLayout.LayoutParams(maxOf(s.rect.width(), dp(32)), h).apply {
                 leftMargin = s.rect.left; topMargin = s.rect.top
             }
             frame.addView(tv, lp)
@@ -217,7 +300,6 @@ class ScreenService : AccessibilityService() {
         try {
             wm.addView(frame, p)
             labels = frame
-            // keep the bubble above the labels
             bubble?.let { b -> bubbleParams?.let { bp -> try { wm.removeView(b); wm.addView(b, bp) } catch (_: Exception) {} } }
         } catch (_: Exception) {}
     }

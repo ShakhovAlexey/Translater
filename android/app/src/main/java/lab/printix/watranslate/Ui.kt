@@ -254,7 +254,12 @@ private fun ChatsScreen(tick: Int, setup: Setup, bump: () -> Unit, openSettings:
     }
     var busy by remember { mutableStateOf(false) }
 
+    val upd by Updater.state
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
+        if (upd is Updater.State.Available || upd is Updater.State.Downloading || upd is Updater.State.Installing) item {
+            UpdateBanner(upd)
+            Spacer(Modifier.height(12.dp))
+        }
         if (setup.missing > 0) item {
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color(0xFF2B2416))
@@ -386,6 +391,39 @@ private fun RowScope.ModePill(label: String, selected: Boolean, color: Color, on
     ) {
         Text(label, color = if (selected) color else Pal.Muted, fontSize = 14.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+    }
+}
+
+@Composable
+private fun UpdateBanner(st: Updater.State) {
+    val c = LocalContext.current
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+            .background(Brush.linearGradient(listOf(Color(0xFF0E3B4D), Color(0xFF103529))))
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Filled.Refresh, null, tint = Pal.Green)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            when (st) {
+                is Updater.State.Available -> {
+                    Text("Есть новая версия", color = Pal.Text, fontWeight = FontWeight.Medium)
+                    Text(st.info.name, color = Pal.Muted, fontSize = 13.sp)
+                }
+                is Updater.State.Downloading -> {
+                    Text("Скачиваю… ${st.percent}%", color = Pal.Text, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(6.dp))
+                    LinearProgressIndicator(progress = { st.percent / 100f }, modifier = Modifier.fillMaxWidth(),
+                        color = Pal.Green, trackColor = Pal.Bg)
+                }
+                else -> Text("Устанавливаю… подтверди на экране", color = Pal.Text)
+            }
+        }
+        if (st is Updater.State.Available) {
+            Spacer(Modifier.width(8.dp))
+            Button(onClick = { Updater.install(c, st.info) }) { Text("Обновить") }
+        }
     }
 }
 
@@ -577,6 +615,53 @@ private fun SettingsScreen(tick: Int, bump: () -> Unit, onBack: () -> Unit) {
                 var onlyWa by remember { mutableStateOf(Prefs.bubbleOnlyWa(c)) }
                 SwitchRow("Скрывать уведомления WhatsApp", "Оставлять только перевод", hide) { hide = it; Prefs.setHideWa(c, it) }
                 SwitchRow("Кружок только в WhatsApp", "В других приложениях кружка не будет", onlyWa) { onlyWa = it; Prefs.setBubbleOnlyWa(c, it) }
+            }
+
+            // --- auto-translate apps
+            val seen = remember(tick) { Prefs.autoSeenApps(c).toList() }
+            if (seen.isNotEmpty()) {
+                SectionTitle("Автоперевод в приложениях")
+                CardBox {
+                    val off = remember { mutableStateListOf<String>().apply { addAll(Prefs.autoOffApps(c)) } }
+                    val pm = c.packageManager
+                    seen.map { pkg ->
+                        pkg to (try { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() } catch (e: Exception) { pkg })
+                    }.sortedBy { it.second.lowercase() }.forEach { (pkg, label) ->
+                        SwitchRow(label, if (pkg in off) "не переводится" else "переводится автоматически", pkg !in off) { on ->
+                            Prefs.setAutoApp(c, pkg, on); if (on) off.remove(pkg) else off.add(pkg)
+                        }
+                    }
+                    Text("Приложение появляется здесь, когда в нём впервые встретился иврит.", color = Pal.Muted, fontSize = 12.sp)
+                }
+            }
+
+            // --- updates
+            SectionTitle("Обновления")
+            CardBox {
+                val st by Updater.state
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Версия ${Updater.currentName(c)}", color = Pal.Text, fontSize = 15.sp)
+                        Text(
+                            when (val x = st) {
+                                is Updater.State.Checking -> "Проверяю…"
+                                is Updater.State.UpToDate -> "У тебя последняя версия"
+                                is Updater.State.Available -> "Доступна: ${x.info.name}"
+                                is Updater.State.Downloading -> "Скачиваю… ${x.percent}%"
+                                is Updater.State.Installing -> "Устанавливаю…"
+                                is Updater.State.Error -> "Ошибка: ${x.msg}"
+                                else -> "Обновления приходят с GitHub"
+                            },
+                            color = if (st is Updater.State.Error) Pal.Red else Pal.Muted, fontSize = 12.sp
+                        )
+                    }
+                    when (val x = st) {
+                        is Updater.State.Available -> Button(onClick = { Updater.install(c, x.info) }) { Text("Обновить") }
+                        is Updater.State.Downloading, is Updater.State.Installing, is Updater.State.Checking ->
+                            CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                        else -> OutlinedButton(onClick = { Updater.check(c) }) { Text("Проверить") }
+                    }
+                }
             }
 
             // --- test

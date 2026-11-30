@@ -43,15 +43,15 @@ jobs:
         run: gradle assembleRelease --no-daemon
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk WaTranslate-2.1.${{ github.run_number }}.apk
+        run: cp app/build/outputs/apk/release/app-release.apk WaTranslate-2.2.${{ github.run_number }}.apk
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: wa-${{ github.run_number }}
-          name: Переводчик WA 2.1.${{ github.run_number }}
+          name: Переводчик WA 2.2.${{ github.run_number }}
           body: |
             Android-приложение «Переводчик WA» (иврит ⇄ русский для WhatsApp).
             Скачай APK ниже на телефоне и установи поверх старой версии.
-          files: android/WaTranslate-2.1.${{ github.run_number }}.apk
+          files: android/WaTranslate-2.2.${{ github.run_number }}.apk
           make_latest: true
