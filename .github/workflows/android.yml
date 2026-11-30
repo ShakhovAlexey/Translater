@@ -1,0 +1,57 @@
+name: Android APK
+
+on:
+  push:
+    paths:
+      - "android/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+
+      - name: Restore signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            mkdir -p keys
+            echo "$KEYSTORE_B64" | base64 -d > keys/wa.keystore
+          else
+            echo "::warning::KEYSTORE_B64 secret is not set — APK will be signed with a temporary key and will not install over the previous version."
+          fi
+
+      - name: Build APK
+        run: gradle assembleRelease --no-daemon
+
+      - name: Rename APK
+        run: cp app/build/outputs/apk/release/app-release.apk WaTranslate-2.0.${{ github.run_number }}.apk
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: wa-${{ github.run_number }}
+          name: Переводчик WA 2.0.${{ github.run_number }}
+          body: |
+            Android-приложение «Переводчик WA» (иврит ⇄ русский для WhatsApp).
+            Скачай APK ниже на телефоне и установи поверх старой версии.
+          files: android/WaTranslate-2.0.${{ github.run_number }}.apk
+          make_latest: true
