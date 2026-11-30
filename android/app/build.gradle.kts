@@ -15,7 +15,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.plus(100)) ?: 4
-        versionName = "2.0" + (System.getenv("GITHUB_RUN_NUMBER")?.let { ".$it" } ?: "")
+        versionName = "2.1" + (System.getenv("GITHUB_RUN_NUMBER")?.let { ".$it" } ?: "")
     }
     signingConfigs {
         if (keystoreFile.exists()) create("own") {

@@ -49,12 +49,16 @@ class ScreenService : AccessibilityService() {
     override fun onServiceConnected() {
         wm = getSystemService(WindowManager::class.java)
         ui = ContextThemeWrapper(this, android.R.style.Theme_DeviceDefault)
+        launchers = packageManager.queryIntentActivities(
+            android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME), 0
+        ).map { it.activityInfo.packageName }.toSet()
         if (!Prefs.bubbleOnlyWa(this)) showBubble()
     }
 
     override fun onAccessibilityEvent(e: AccessibilityEvent) {
         val p = e.packageName?.toString()
         if (p == "com.whatsapp" || p == "com.whatsapp.w4b") scheduleCapture(p)
+        if (p != null) onAutoEvent(e, p)
         if (e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         if (!Prefs.bubbleOnlyWa(this)) { if (panel == null) showBubble(); return }
         val pkg = e.packageName?.toString() ?: return
@@ -100,7 +104,149 @@ class ScreenService : AccessibilityService() {
         Store.io.execute { found.forEach { (who, t) -> Db.get(this).addMsg(title, who, t, now) } }
     }
 
+    // ---------- auto-translate: Russian labels drawn over Hebrew text, no button ----------
+
+    private var launchers = emptySet<String>()
+    private var labels: android.widget.FrameLayout? = null
+    private var scanBusy = false
+    private var scanAgain = false
+    private var scanGen = 0
+    private val scanRun = Runnable { autoScan() }
+
+    private fun excluded(pkg: String) = pkg == packageName || pkg == "com.android.systemui" ||
+        pkg in launchers || pkg.contains("inputmethod") || pkg.contains("keyboard") || pkg.contains("launcher")
+
+    private fun onAutoEvent(e: AccessibilityEvent, pkg: String) {
+        if (!Prefs.autoMode(this) || panel != null) { clearLabels(); return }
+        if (pkg == packageName) return
+        when (e.eventType) {
+            AccessibilityEvent.TYPE_VIEW_SCROLLED, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                scanGen++; clearLabels()
+            }
+        }
+        if (excluded(pkg)) { if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) clearLabels(); return }
+        main.removeCallbacks(scanRun)
+        main.postDelayed(scanRun, 700)
+    }
+
+    private data class Spot(val text: String, val rect: Rect)
+
+    private fun autoScan() {
+        if (!Prefs.autoMode(this) || panel != null) return
+        if (scanBusy) { scanAgain = true; return }
+        val root = rootInActiveWindow ?: return
+        val pkg = root.packageName?.toString() ?: return
+        if (excluded(pkg)) { clearLabels(); return }
+
+        val spots = mutableListOf<Spot>()
+        val screenH = resources.displayMetrics.heightPixels
+        fun walk(n: AccessibilityNodeInfo?, depth: Int) {
+            if (n == null || depth > 60 || spots.size >= 80) return
+            if (!n.isEditable && n.isVisibleToUser) {
+                val t = n.text?.toString()?.trim()
+                if (!t.isNullOrEmpty() && hasHebrew(t)) {
+                    val r = Rect(); n.getBoundsInScreen(r)
+                    if (r.width() > 0 && r.height() > 0 && r.bottom > 0 && r.top < screenH) spots.add(Spot(t, r))
+                }
+            }
+            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
+        }
+        walk(root, 0)
+        if (spots.isEmpty()) { clearLabels(); return }
+
+        val gen = scanGen
+        scanBusy = true
+        Store.io.execute {
+            val texts = spots.map { it.text }.distinct()
+            val known = try { Db.get(this).cached(texts).toMutableMap() } catch (_: Exception) { mutableMapOf() }
+            val missing = texts.filter { it !in known }.take(40)
+            if (missing.isNotEmpty()) {
+                try {
+                    val tr = Claude.lines(this, missing)
+                    val fresh = missing.indices.associate { missing[it] to (tr.getOrNull(it) ?: "") }.filterValues { it.isNotBlank() }
+                    known.putAll(fresh)
+                    Db.get(this).putCached(fresh)
+                } catch (e: TranslateException) {
+                    main.post { Toast.makeText(this, "Автоперевод: ${e.message}", Toast.LENGTH_SHORT).show() }
+                }
+            }
+            main.post {
+                scanBusy = false
+                if (gen == scanGen && Prefs.autoMode(this) && panel == null) drawLabels(spots, known)
+                if (scanAgain || texts.size > known.size && missing.size == 40) { scanAgain = false; main.postDelayed(scanRun, 300) }
+            }
+        }
+    }
+
+    private var lastSig = 0
+
+    private fun drawLabels(spots: List<Spot>, tr: Map<String, String>) {
+        val sig = spots.filter { tr.containsKey(it.text) }.joinToString("|") { "${it.text}@${it.rect.toShortString()}" }.hashCode()
+        if (labels != null && sig == lastSig) return   // same screen — keep labels, no flicker
+        lastSig = sig
+        clearLabels()
+        val frame = android.widget.FrameLayout(ui)
+        for (s in spots) {
+            val ru = tr[s.text] ?: continue
+            val minH = dp(18)
+            val h = maxOf(s.rect.height(), minH)
+            val tv = TextView(ui).apply {
+                text = ru
+                setTextColor(0xFFE9EDEF.toInt())
+                textDirection = View.TEXT_DIRECTION_LTR
+                gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                setPadding(dp(4), 0, dp(4), 0)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(6).toFloat(); setColor(0xF0102A22.toInt()); setStroke(dp(1), 0x6625D366)
+                }
+                setAutoSizeTextTypeUniformWithConfiguration(7, 16, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+            }
+            val lp = android.widget.FrameLayout.LayoutParams(maxOf(s.rect.width(), dp(40)), h).apply {
+                leftMargin = s.rect.left; topMargin = s.rect.top
+            }
+            frame.addView(tv, lp)
+        }
+        if (frame.childCount == 0) return
+        val p = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.START; x = 0; y = 0 }
+        try {
+            wm.addView(frame, p)
+            labels = frame
+            // keep the bubble above the labels
+            bubble?.let { b -> bubbleParams?.let { bp -> try { wm.removeView(b); wm.addView(b, bp) } catch (_: Exception) {} } }
+        } catch (_: Exception) {}
+    }
+
+    private fun clearLabels() {
+        lastSig = 0
+        labels?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        labels = null
+    }
+
+    private fun toggleAuto() {
+        val on = !Prefs.autoMode(this)
+        Prefs.setAutoMode(this, on)
+        paintBubble()
+        Toast.makeText(this, if (on) "Автоперевод экрана включён" else "Автоперевод выключен", Toast.LENGTH_SHORT).show()
+        if (on) { scanGen++; main.postDelayed(scanRun, 200) } else clearLabels()
+    }
+
+    private fun paintBubble() {
+        val on = Prefs.autoMode(this)
+        (bubble as? ImageView)?.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            if (on) { setColor(0xF025D366.toInt()); setStroke(dp(3), 0xFFFFFFFF.toInt()) }
+            else setColor(0xE61FA855.toInt())
+        }
+    }
+
     override fun onDestroy() {
+        clearLabels()
         hideBubble(); closePanel()
         super.onDestroy()
     }
@@ -127,25 +273,32 @@ class ScreenService : AccessibilityService() {
             x = Prefs.bubbleX(this@ScreenService, resources.displayMetrics.widthPixels - size - dp(8))
             y = Prefs.bubbleY(this@ScreenService, resources.displayMetrics.heightPixels / 3)
         }
-        var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var moved = false
+        var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var moved = false; var longDone = false
+        val longPress = Runnable {
+            if (!moved) { longDone = true; v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); toggleAuto() }
+        }
         v.setOnTouchListener { _, ev ->
             when (ev.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    downX = ev.rawX; downY = ev.rawY; startX = p.x; startY = p.y; moved = false
+                    downX = ev.rawX; downY = ev.rawY; startX = p.x; startY = p.y; moved = false; longDone = false
+                    main.postDelayed(longPress, 550)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = ev.rawX - downX; val dy = ev.rawY - downY
-                    if (abs(dx) > dp(8) || abs(dy) > dp(8)) moved = true
+                    if (abs(dx) > dp(8) || abs(dy) > dp(8)) { moved = true; main.removeCallbacks(longPress) }
                     if (moved) { p.x = startX + dx.toInt(); p.y = startY + dy.toInt(); wm.updateViewLayout(v, p) }
                 }
-                MotionEvent.ACTION_UP -> {
-                    if (moved) Prefs.setBubblePos(this, p.x, p.y) else onBubbleTap()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    main.removeCallbacks(longPress)
+                    if (moved) Prefs.setBubblePos(this, p.x, p.y)
+                    else if (!longDone && ev.action == MotionEvent.ACTION_UP) onBubbleTap()
                 }
             }
             true
         }
         wm.addView(v, p)
         bubble = v; bubbleParams = p
+        paintBubble()
     }
 
     private fun hideBubble() {
@@ -196,6 +349,7 @@ class ScreenService : AccessibilityService() {
     // ---------- panel ----------
 
     private fun openPanel(lines: List<String>) {
+        clearLabels()
         closePanel()
         hideBubble()
 

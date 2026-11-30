@@ -25,6 +25,8 @@ object Prefs {
     fun hideWa(c: Context) = sp(c).getBoolean("hide_wa", false)
     fun setHideWa(c: Context, v: Boolean) = sp(c).edit().putBoolean("hide_wa", v).apply()
 
+    fun autoMode(c: Context) = sp(c).getBoolean("auto_mode", false)
+    fun setAutoMode(c: Context, v: Boolean) = sp(c).edit().putBoolean("auto_mode", v).apply()
     fun bubbleOnlyWa(c: Context) = sp(c).getBoolean("bubble_only_wa", false)
     fun setBubbleOnlyWa(c: Context, v: Boolean) = sp(c).edit().putBoolean("bubble_only_wa", v).apply()
     fun bubbleX(c: Context, def: Int) = sp(c).getInt("bubble_x", def)
@@ -150,6 +152,7 @@ object Claude {
         val sys = "Ты переводчик. Тебе дают JSON-массив строк с экрана телефона (обычно переписка в WhatsApp, " +
             "сверху вниз). Переведи каждую строку с иврита на русский простым разговорным языком, " +
             "используя соседние строки как контекст. Имена, числа, время и смайлики сохраняй. " +
+            "Переводи коротко — перевод показывается поверх оригинала и должен поместиться. " +
             "Ответ: только JSON-массив строк той же длины и в том же порядке, без пояснений."
         val raw = call(c, sys, numbered.toString())
         val json = raw.substring(raw.indexOf('[').coerceAtLeast(0), raw.lastIndexOf(']').let { if (it < 0) raw.length else it + 1 })

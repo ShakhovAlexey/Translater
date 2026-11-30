@@ -569,6 +569,10 @@ private fun SettingsScreen(tick: Int, bump: () -> Unit, onBack: () -> Unit) {
             // --- behaviour
             SectionTitle("Поведение")
             CardBox {
+                var auto by remember { mutableStateOf(Prefs.autoMode(c)) }
+                SwitchRow("Автоперевод экрана", "Перевод поверх иврита в любом приложении, без кнопки. Быстро: долгое нажатие на кружок", auto) {
+                    auto = it; Prefs.setAutoMode(c, it)
+                }
                 var hide by remember { mutableStateOf(Prefs.hideWa(c)) }
                 var onlyWa by remember { mutableStateOf(Prefs.bubbleOnlyWa(c)) }
                 SwitchRow("Скрывать уведомления WhatsApp", "Оставлять только перевод", hide) { hide = it; Prefs.setHideWa(c, it) }

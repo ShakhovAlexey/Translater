@@ -6,7 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
 /** Local storage (only on the phone): messages of digest chats and saved digests. */
-class Db private constructor(c: Context) : SQLiteOpenHelper(c, "wa.db", null, 1) {
+class Db private constructor(c: Context) : SQLiteOpenHelper(c, "wa.db", null, 2) {
     companion object {
         @Volatile private var inst: Db? = null
         fun get(c: Context) = inst ?: synchronized(this) { inst ?: Db(c.applicationContext).also { inst = it } }
@@ -21,9 +21,36 @@ class Db private constructor(c: Context) : SQLiteOpenHelper(c, "wa.db", null, 1)
             "dkey TEXT UNIQUE)")
         db.execSQL("CREATE INDEX msgs_ts ON msgs(ts)")
         db.execSQL("CREATE TABLE digests(id INTEGER PRIMARY KEY, ts INTEGER, text TEXT)")
+        onUpgrade(db, 1, 2)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) {}
+    override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) {
+        if (o < 2) db.execSQL("CREATE TABLE IF NOT EXISTS tcache(he TEXT PRIMARY KEY, ru TEXT, ts INTEGER)")
+    }
+
+    /** Translation cache for auto-translate: each Hebrew line is paid for only once. */
+    fun cached(lines: Collection<String>): Map<String, String> {
+        val out = mutableMapOf<String, String>()
+        for (chunk in lines.chunked(200)) {
+            val q = chunk.joinToString(",") { "?" }
+            readableDatabase.rawQuery("SELECT he, ru FROM tcache WHERE he IN ($q)", chunk.toTypedArray()).use { c ->
+                while (c.moveToNext()) out[c.getString(0)] = c.getString(1)
+            }
+        }
+        return out
+    }
+
+    fun putCached(map: Map<String, String>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val now = System.currentTimeMillis()
+            for ((he, ru) in map) db.insertWithOnConflict("tcache", null,
+                ContentValues().apply { put("he", he); put("ru", ru); put("ts", now) }, SQLiteDatabase.CONFLICT_REPLACE)
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        db.delete("tcache", "ts < ?", arrayOf((System.currentTimeMillis() - 30 * DAY).toString()))
+    }
 
     /** Saves a message; the same text in the same chat on the same day is stored once. */
     fun addMsg(chat: String, who: String, text: String, ts: Long) {
