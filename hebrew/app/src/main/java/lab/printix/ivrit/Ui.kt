@@ -536,7 +536,10 @@ fun AddWordPanel(initial: String, src: String, autoLookup: Boolean = false, onSa
 @Composable
 fun SettingsTab(onChanged: () -> Unit) {
     val c = LocalContext.current
+    val scope = rememberCoroutineScope()
     var key by remember { mutableStateOf(Prefs.apiKey(c)) }
+    var keyMsg by remember { mutableStateOf<String?>(if (Prefs.apiKey(c).isNotEmpty()) "Ключ сохранён" else null) }
+    var checking by remember { mutableStateOf(false) }
     var tr by remember { mutableStateOf(Prefs.translit(c)) }
     var nq by remember { mutableStateOf(Prefs.niqqud(c)) }
     var ap by remember { mutableStateOf(Prefs.autoplay(c)) }
@@ -547,9 +550,22 @@ fun SettingsTab(onChanged: () -> Unit) {
             Text("Ключ Claude API", fontWeight = FontWeight.SemiBold)
             Text("Нужен для перевода новых слов и добавления глаголов. Тренировки работают и без него, офлайн.",
                 color = Pal.Muted, fontSize = 13.sp)
-            OutlinedTextField(key, { key = it; Prefs.setApiKey(c, it) }, Modifier.fillMaxWidth(), singleLine = true,
+            OutlinedTextField(key, { key = it; keyMsg = null }, Modifier.fillMaxWidth(), singleLine = true,
                 visualTransformation = PasswordVisualTransformation(), placeholder = { Text("sk-ant-…") },
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false))
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Button(enabled = !checking && key.isNotBlank(), onClick = {
+                    Prefs.setApiKey(c, key); checking = true; keyMsg = null
+                    scope.launch {
+                        keyMsg = try { withContext(Dispatchers.IO) { Ai.check(c) }; "Ключ работает ✓" }
+                        catch (e: AiException) { "Ошибка: ${e.message}" }
+                        checking = false; onChanged()
+                    }
+                }) { Text("Сохранить и проверить") }
+                if (checking) CircularProgressIndicator(Modifier.padding(start = 12.dp).size(22.dp), strokeWidth = 2.dp)
+            }
+            keyMsg?.let { Text(it, color = if (it.startsWith("Ошибка")) Pal.Bad else Pal.Ok, fontSize = 14.sp) }
         }
         Box2 {
             SwitchRow("Транскрипция русскими буквами", tr) { tr = it; Prefs.setTranslit(c, it); onChanged() }

@@ -51,6 +51,9 @@ note — очень коротко по-русски: часть речи и р�
         return v
     }
 
+    /** Проверка ключа: короткий запрос к самой дешёвой модели. */
+    fun check(c: Context) { call(c, FAST, "Ответь одним словом.", "ping", 5) }
+
     private fun call(c: Context, model: String, system: String, user: String, maxTokens: Int): String {
         val key = Prefs.apiKey(c)
         if (key.isEmpty()) throw AiException("нет ключа API — вставь его в «Настройках»")

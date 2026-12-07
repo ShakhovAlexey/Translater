@@ -125,7 +125,7 @@ object Trainer {
                         .filter { (tt, k) -> v.has(tt, k) && v.form(tt, k) != right }
                         .map { (tt, k) -> "${tt.ruPron[k]} · ${tt.ru}" }.distinct().shuffled().take(3)
                     choice(item, false, "Послушай форму глагола «${v.ru}». Кто и когда?", null, null, right,
-                        label, wrong, false, right, "${t.hePron[i]} $right — $label")
+                        label, wrong, false, right, "«${v.ru}» · ${t.ru} · ${t.ruPron[i]}")
                 } else {
                     val sameTense = (0 until t.size).filter { v.has(t, it) }.map { v.form(t, it) }
                     val otherTense = Tense.entries.filter { it != t }
@@ -133,7 +133,7 @@ object Trainer {
                     val wrong = (sameTense.shuffled() + otherTense.shuffled())
                         .filter { Hebrew.plain(it) != Hebrew.plain(right) }.distinct().take(3)
                     choice(item, isNew, "«${v.ru}» — $label", t.hePron[i] + " …", null, null,
-                        right, wrong, true, right, "${t.hePron[i]} $right — ${t.ruPron[i]}, ${t.ru}")
+                        right, wrong, true, right, "«${v.ru}» · ${t.ru} · ${t.ruPron[i]}")
                 }
             }
             is Item.Mine -> {
