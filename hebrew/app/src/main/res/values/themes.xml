@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">Иврит</string>
+    <string name="add_label">В словарь иврита</string>
+    <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:statusBarColor">@color/bg</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+    </style>
+    <style name="DialogTheme" parent="android:Theme.Material.Dialog.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+    </style>
+    <color name="bg">#0E1621</color>
+    <color name="accent">#5AA9FF</color>
+</resources>

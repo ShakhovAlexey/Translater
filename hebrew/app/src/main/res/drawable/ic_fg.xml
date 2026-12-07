@@ -1,0 +1,12 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- буква «алеф» на синем фоне -->
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M36,34h8l28,40h-8z"/>
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M62,34h7v6c0,6 -3,10 -9,12l-3,-5c3,-1 5,-3 5,-7z"/>
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M43,56l5,5c-3,2 -5,5 -5,9v4h-7v-4c0,-6 3,-11 7,-14z"/>
+    <path android:fillColor="#FFD54F"
+        android:pathData="M70,66a4,4 0,1 1,0.1 0z"/>
+</vector>
