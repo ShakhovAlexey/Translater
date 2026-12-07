@@ -17,6 +17,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Speech.init(this)
+        Updater.check(this, quiet = true)
         setContent { IvritTheme { App() } }
     }
 }

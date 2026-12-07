@@ -1,0 +1,149 @@
+package lab.printix.ivrit
+
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageInstaller
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.widget.Toast
+import androidx.compose.runtime.mutableStateOf
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * Updates from GitHub Releases of ShakhovAlexey/Translater, installed from inside the app.
+ * Release tags are "ivrit-N"; the APK built by run N has versionCode N + 100.
+ */
+object Updater {
+    private const val API = "https://api.github.com/repos/ShakhovAlexey/Translater/releases?per_page=30"
+
+    data class Info(val code: Long, val name: String, val url: String, val notes: String, val size: Long)
+
+    sealed class State {
+        object Idle : State()
+        object Checking : State()
+        object UpToDate : State()
+        data class Available(val info: Info) : State()
+        data class Downloading(val info: Info, val percent: Int) : State()
+        object Installing : State()
+        data class Error(val msg: String) : State()
+    }
+
+    val state = mutableStateOf<State>(State.Idle)
+    private val io = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    fun currentCode(c: Context): Long {
+        val pi = c.packageManager.getPackageInfo(c.packageName, 0)
+        return if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode else @Suppress("DEPRECATION") pi.versionCode.toLong()
+    }
+
+    fun currentName(c: Context): String = c.packageManager.getPackageInfo(c.packageName, 0).versionName ?: "?"
+
+    /** Checks GitHub in the background and updates [state]. */
+    fun check(c: Context, quiet: Boolean = false) {
+        val s = state.value
+        if (s is State.Checking || s is State.Downloading || s is State.Installing) return
+        if (!quiet) state.value = State.Checking
+        io.execute {
+            state.value = try {
+                val latest = fetchLatest()
+                if (latest != null && latest.code > currentCode(c)) State.Available(latest)
+                else if (quiet) State.Idle else State.UpToDate
+            } catch (e: Exception) {
+                if (quiet) State.Idle else State.Error("нет связи с GitHub")
+            }
+        }
+    }
+
+    private fun fetchLatest(): Info? {
+        val conn = (URL(API).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15000; readTimeout = 20000
+            setRequestProperty("Accept", "application/vnd.github+json")
+        }
+        val body = conn.inputStream.bufferedReader().use { it.readText() }
+        conn.disconnect()
+        val arr = JSONArray(body)
+        var best: Info? = null
+        for (i in 0 until arr.length()) {
+            val r = arr.getJSONObject(i)
+            if (r.optBoolean("draft") || r.optBoolean("prerelease")) continue
+            val tag = r.optString("tag_name")
+            val n = tag.takeIf { it.startsWith("ivrit-") }?.removePrefix("ivrit-")?.toLongOrNull() ?: continue
+            val apk = (0 until r.getJSONArray("assets").length())
+                .map { r.getJSONArray("assets").getJSONObject(it) }
+                .firstOrNull { it.optString("name").endsWith(".apk") } ?: continue
+            val info = Info(n + 100, r.optString("name", tag), apk.getString("browser_download_url"),
+                r.optString("body"), apk.optLong("size"))
+            if (best == null || info.code > best.code) best = info
+        }
+        return best
+    }
+
+    /** Downloads the APK and hands it to Android's installer. */
+    fun install(c: Context, info: Info) {
+        val app = c.applicationContext
+        if (Build.VERSION.SDK_INT >= 26 && !app.packageManager.canRequestPackageInstalls()) {
+            Toast.makeText(c, "Разреши «Ивриту» устанавливать приложения и нажми «Обновить» ещё раз", Toast.LENGTH_LONG).show()
+            c.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${c.packageName}"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return
+        }
+        state.value = State.Downloading(info, 0)
+        io.execute {
+            try {
+                val installer = app.packageManager.packageInstaller
+                val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+                if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+                val id = installer.createSession(params)
+                installer.openSession(id).use { session ->
+                    val conn = (URL(info.url).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 15000; readTimeout = 60000; instanceFollowRedirects = true
+                    }
+                    val total = conn.contentLengthLong.takeIf { it > 0 } ?: info.size
+                    conn.inputStream.use { input ->
+                        session.openWrite("update.apk", 0, if (total > 0) total else -1).use { out ->
+                            val buf = ByteArray(64 * 1024)
+                            var done = 0L; var last = -1
+                            while (true) {
+                                val n = input.read(buf); if (n < 0) break
+                                out.write(buf, 0, n); done += n
+                                val pct = if (total > 0) (done * 100 / total).toInt() else 0
+                                if (pct != last) { last = pct; state.value = State.Downloading(info, pct) }
+                            }
+                            session.fsync(out)
+                        }
+                    }
+                    conn.disconnect()
+                    state.value = State.Installing
+                    val pi = PendingIntent.getBroadcast(app, 9, Intent(app, InstallReceiver::class.java),
+                        PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                    session.commit(pi.intentSender)
+                }
+            } catch (e: Exception) {
+                state.value = State.Error("не удалось скачать: ${e.javaClass.simpleName}")
+            }
+        }
+    }
+}
+
+class InstallReceiver : BroadcastReceiver() {
+    override fun onReceive(c: Context, intent: Intent) {
+        when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, -999)) {
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                @Suppress("DEPRECATION")
+                val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
+                c.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+            PackageInstaller.STATUS_SUCCESS -> Updater.state.value = Updater.State.Idle
+            else -> {
+                val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "установка отменена"
+                Updater.state.value = Updater.State.Error(msg)
+            }
+        }
+    }
+}

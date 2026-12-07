@@ -17,6 +17,12 @@ enum class Tense(val code: String, val ru: String, val ruPron: List<String>, val
     IM("im", "повелительное", listOf("ты (м)", "ты (ж)", "вы"), listOf("אַתָּה", "אַתְּ", "אַתֶּם"));
 
     val size get() = ruPron.size
+
+    /** Слово времени для фразы-задания: «вчера он …». */
+    val whenHe get() = when (this) { PR -> "עַכְשָׁיו"; PA -> "אֶתְמוֹל"; FU -> "מָחָר"; IM -> "" }
+    val whenRu get() = when (this) { PR -> "Сейчас"; PA -> "Вчера"; FU -> "Завтра"; IM -> "Скажи" }
+    /** Одно местоимение для фразы (в настоящем: он / она / они). */
+    fun shortRu(i: Int) = if (this == PR) listOf("он", "она", "они", "они (жен.)")[i] else ruPron[i]
     companion object { fun of(code: String) = entries.first { it.code == code } }
 }
 

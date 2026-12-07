@@ -129,6 +129,27 @@ fun App() {
     }
 }
 
+
+@Composable
+fun UpdateBanner() {
+    val c = LocalContext.current
+    val st by Updater.state
+    when (val s = st) {
+        is Updater.State.Available -> Box2 {
+            Text("Есть новая версия: ${s.info.name}", fontWeight = FontWeight.SemiBold, color = Pal.Gold)
+            if (s.info.notes.isNotBlank()) Text(s.info.notes.take(300), color = Pal.Muted, fontSize = 13.sp)
+            Button(onClick = { Updater.install(c, s.info) }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Обновить") }
+        }
+        is Updater.State.Downloading -> Box2 {
+            Text("Скачиваю обновление… ${s.percent}%")
+            LinearProgressIndicator(progress = { s.percent / 100f }, Modifier.fillMaxWidth().padding(top = 8.dp))
+        }
+        is Updater.State.Installing -> Box2 { Text("Устанавливаю… подтверди установку в окне Android") }
+        is Updater.State.Error -> Box2 { Text("Обновление: ${s.msg}", color = Pal.Bad, fontSize = 14.sp) }
+        else -> {}
+    }
+}
+
 // ───────────────────────────── Главная ─────────────────────────────
 
 @Composable
@@ -139,6 +160,7 @@ fun HomeTab(ver: Int, onStart: (Boolean) -> Unit) {
     val s = st
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        UpdateBanner()
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
             .background(Brush.linearGradient(listOf(Color(0xFF1B3A5C), Color(0xFF17212B))))
             .padding(20.dp)) {
@@ -246,6 +268,11 @@ fun SessionScreen(start: List<Trainer.Question>, onClose: () -> Unit, onMore: ()
                         Text("🔊", fontSize = 34.sp)
                     }
                     SayButton(q.audio, slow = true)
+                }
+                q.promptHe != null && q.promptRu != null -> {
+                    Text(q.promptRu, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(10.dp))
+                    HeText(q.promptHe, 32)
                 }
                 q.promptHe != null -> HeText(q.promptHe, 38)
                 q.promptRu != null -> Text(q.promptRu, fontSize = 30.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
@@ -585,6 +612,17 @@ fun SettingsTab(onChanged: () -> Unit) {
                 TextButton(onClick = { Speech.installVoice(c) }) { Text("Настройки голоса") }
             }
         }
+        val upd by Updater.state
+        Box2 {
+            Text("Обновления", fontWeight = FontWeight.SemiBold)
+            Text(when (upd) {
+                is Updater.State.Checking -> "Проверяю…"
+                is Updater.State.UpToDate -> "У тебя последняя версия ✓"
+                else -> "Приложение само проверяет обновления при запуске."
+            }, color = Pal.Muted, fontSize = 13.sp)
+            TextButton(onClick = { Updater.check(c) }) { Text("Проверить сейчас") }
+        }
+        UpdateBanner()
         Text("Иврит · Printix Lab · версия ${versionName(c)}", color = Pal.Muted, fontSize = 12.sp,
             modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
     }

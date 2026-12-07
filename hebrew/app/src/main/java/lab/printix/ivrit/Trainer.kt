@@ -132,8 +132,13 @@ object Trainer {
                         .flatMap { tt -> (0 until tt.size).filter { v.has(tt, it) }.map { v.form(tt, it) } }
                     val wrong = (sameTense.shuffled() + otherTense.shuffled())
                         .filter { Hebrew.plain(it) != Hebrew.plain(right) }.distinct().take(3)
-                    choice(item, isNew, "«${v.ru}» — $label", t.hePron[i] + " …", null, null,
-                        right, wrong, true, right, "«${v.ru}» · ${t.ru} · ${t.ruPron[i]}")
+                    // Фраза-задание: «Вчера он … (писать)» / «אֶתְמוֹל הוּא ___»
+                    val ruTask = if (t == Tense.IM) "Скажи (${t.ruPron[i]}): «…!»  — ${v.ru}"
+                        else "${t.whenRu} ${t.shortRu(i)} …  — ${v.ru}"
+                    val heTask = if (t == Tense.IM) "___!" else "${t.whenHe} ${t.hePron[i]} ___"
+                    val heFull = if (t == Tense.IM) "$right!" else "${t.whenHe} ${t.hePron[i]} $right"
+                    choice(item, isNew, "Вставь нужную форму глагола", heTask, ruTask, null,
+                        right, wrong, true, heFull, "${t.whenRu.lowercase()}, ${t.shortRu(i)} — ${v.ru} (${t.ru} время)")
                 }
             }
             is Item.Mine -> {
