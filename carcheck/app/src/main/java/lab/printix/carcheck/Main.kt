@@ -81,6 +81,7 @@ sealed class Screen {
     data class Listing(val images: List<Uri>, val text: String) : Screen()
     data class Shared(val uris: List<Uri>) : Screen()
     data class Compare(val plates: List<String>) : Screen()
+    data class LeviImport(val uri: Uri) : Screen()
     object Settings : Screen()
 }
 
@@ -132,7 +133,9 @@ fun App(shared: MutableState<Screen?>) {
                 is Screen.Compare -> CompareScreen(s.plates, onOpen = { screen = Screen.Result(it) }, onBack = { screen = Screen.Home })
                 is Screen.Listing -> ListingScreen(s.images, s.text, onOpenCar = { screen = Screen.Result(it) }, onBack = { screen = Screen.Home })
                 is Screen.Shared -> SharedChoice(s.uris, onPlate = { screen = Screen.Photo(s.uris[0]) },
-                    onListing = { screen = Screen.Listing(s.uris, "") }, onBack = { screen = Screen.Home })
+                    onListing = { screen = Screen.Listing(s.uris, "") }, onLevi = { screen = Screen.LeviImport(s.uris[0]) },
+                    onBack = { screen = Screen.Home })
+                is Screen.LeviImport -> LeviImportScreen(s.uri, onDone = { screen = Screen.Result(it) }, onBack = { screen = Screen.Home })
                 is Screen.Photo -> PhotoScreen(s.uri, onPlate = { Photos.saveOwn(ctx, s.uri, it); screen = Screen.Result(it) }, onBack = { screen = Screen.Home })
                 is Screen.Result -> ResultScreen(s.plate, onBack = { screen = Screen.Home })
                 Screen.Settings -> SettingsScreen(onBack = { screen = Screen.Home })
@@ -437,7 +440,7 @@ fun CarDetails(r: Gov.Report, price: Ai.Price?, busy: Boolean, priceErr: String?
     val m = { k: String -> Facts.s(r.model, k) }
     val tr = { v: String -> Ru.tr(c, v) }
 
-    val score = remember(r, price) { Scoring.of(c, r, price) }
+    val score = remember(r, price, Levi.version.intValue) { Scoring.of(c, r, price) }
     Hero(r, score, price)
 
     val fl = Facts.flags(c, r)
@@ -468,7 +471,9 @@ fun CarDetails(r: Gov.Report, price: Ai.Price?, busy: Boolean, priceErr: String?
     }
     if (car == null) return
 
-    Section("💰", "Цена и торг", badge = price?.mid?.takeIf { it > 0 }?.let { "≈ ${it.sp()} ₪" } ?: "") {
+    @Suppress("UNUSED_VARIABLE") val lv = Levi.version.intValue
+    Section("💰", "Цена и торг", badge = Levi.reference(c, r.plate, price)?.let { (v, src) -> (if (src == "Леви Ицхак") "Л.И. " else "≈ ") + "${v.sp()} ₪" } ?: "") {
+        LeviCard(r)
         // Цена
         if (car != null) Card {
             when {
@@ -656,7 +661,7 @@ fun SettingsScreen(onBack: () -> Unit) {
 // ---------- поделились картинкой: номер или объявление? ----------
 
 @Composable
-fun SharedChoice(uris: List<Uri>, onPlate: () -> Unit, onListing: () -> Unit, onBack: () -> Unit) {
+fun SharedChoice(uris: List<Uri>, onPlate: () -> Unit, onListing: () -> Unit, onLevi: () -> Unit, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Header("Что на картинке?", onBack)
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -665,6 +670,9 @@ fun SharedChoice(uris: List<Uri>, onPlate: () -> Unit, onListing: () -> Unit, on
             }
             OutlinedButton(onClick = onListing, modifier = Modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(18.dp)) {
                 Text("🔎  Скриншот объявления", fontSize = 18.sp, color = Pal.Text)
+            }
+            OutlinedButton(onClick = onLevi, modifier = Modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(18.dp)) {
+                Text("💰  Цена Леви Ицхака", fontSize = 18.sp, color = Pal.Text)
             }
         }
     }
@@ -774,7 +782,8 @@ fun Hero(r: Gov.Report, score: Score?, price: Ai.Price?) {
     if (car != null) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
         @Composable fun chip(t: String) = Text(t, color = Pal.Text, fontSize = 13.sp,
             modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Pal.Card).padding(horizontal = 10.dp, vertical = 6.dp))
-        price?.mid?.takeIf { it > 0 }?.let { chip("≈ ${it.sp()} ₪") }
+        Levi.version.intValue
+        Levi.reference(c, r.plate, price)?.let { (v, src) -> chip((if (src == "Леви Ицхак") "Леви " else "≈ ") + "${v.sp()} ₪") }
         Facts.km(r)?.let { chip("${(it / 1000)} т.км") }
         if (r.owners.isNotEmpty()) chip("рук: ${r.owners.size}")
         val gear = when (r.model?.optInt("automatic_ind", -1)) { 1 -> "автомат"; 0 -> "механика"; else -> "" }

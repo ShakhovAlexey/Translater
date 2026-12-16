@@ -115,7 +115,7 @@ fun CompareScreen(plates: List<String>, onOpen: (String) -> Unit, onBack: () -> 
                 return (if (lowIsGood) v.minByOrNull { it.value!! } else v.maxByOrNull { it.value!! })?.index
             }
             val asking = rs.map { SavedListing.price(c, it.plate).takeIf { p -> p > 0 } }
-            val est = rs.map { Store.find(c, it.plate)?.priceMid?.takeIf { p -> p > 0 } }
+            val est = rs.map { Levi.reference(c, it.plate, null)?.first }
             val km = rs.map { Facts.km(it)?.toLong() }
             val hands = rs.map { it.owners.size.toLong().takeIf { n -> n > 0 } }
             val cost = rs.map { OwnCost.cached(c, it)?.total }
@@ -127,7 +127,7 @@ fun CompareScreen(plates: List<String>, onOpen: (String) -> Unit, onBack: () -> 
                     Column {
                         @Composable fun label(t: String) = Text(t, color = Pal.Muted, fontSize = 13.sp, modifier = Modifier.width(96.dp).height(40.dp).padding(top = 10.dp))
                         Spacer(Modifier.height(64.dp))
-                        listOf("Год", "Просят", "Оценка", "Пробег", "Рук", "В месяц", "Риск").forEach { label(it) }
+                        listOf("Год", "Просят", "Мехирон", "Пробег", "Рук", "В месяц", "Риск").forEach { label(it) }
                     }
                     rs.forEachIndexed { i, r ->
                         Column(Modifier.width(colW), horizontalAlignment = Alignment.CenterHorizontally) {

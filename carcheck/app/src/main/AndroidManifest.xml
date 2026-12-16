@@ -5,6 +5,15 @@
 
     <queries>
         <package android:name="com.whatsapp" />
+        <!-- найти установленное приложение Леви Ицхака по названию -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="market" />
+        </intent>
         <intent>
             <action android:name="android.media.action.IMAGE_CAPTURE" />
         </intent>

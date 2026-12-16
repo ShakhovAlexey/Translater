@@ -141,12 +141,13 @@ object ListingCheck {
             out += Mismatch(1, "Модель может не совпадать: в объявлении «${l.model}», в базе «${s("kinuy_mishari")}» — проверь, что номер от этой машины")
 
         // цена против оценки
-        val est = Store.find(c, l.plate)
-        if (l.price > 0 && est != null && est.priceMid > 0) {
+        val ref = Levi.reference(c, l.plate, null)
+        if (l.price > 0 && ref != null) {
+            val (rv, src) = ref
             when {
-                l.price < est.priceLow * 0.85 -> out += Mismatch(1, "Подозрительно дёшево: ${l.price.sp()} ₪ при оценке ${est.priceLow.sp()}–${est.priceHigh.sp()} ₪ — ищи подвох")
-                l.price > est.priceHigh -> out += Mismatch(0, "Дороже рынка на ~${(l.price - est.priceMid).sp()} ₪ — есть что торговать")
-                else -> out += Mismatch(0, "Цена в рынке (оценка ${est.priceLow.sp()}–${est.priceHigh.sp()} ₪)")
+                l.price < rv * 0.8 -> out += Mismatch(1, "Подозрительно дёшево: ${l.price.sp()} ₪ при $src ${rv.sp()} ₪ — ищи подвох")
+                l.price > rv * 1.05 -> out += Mismatch(0, "Дороже, чем $src (${rv.sp()} ₪), на ~${(l.price - rv).sp()} ₪ — есть что торговать")
+                else -> out += Mismatch(0, "Цена в рынке ($src ${rv.sp()} ₪)")
             }
         }
 

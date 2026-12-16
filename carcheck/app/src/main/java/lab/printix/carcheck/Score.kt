@@ -25,11 +25,13 @@ object Scoring {
             if (py < 13000) pros += "Пробег ниже среднего (~${(py / 1000).toInt()} т.км/год)"
         }
         val asking = SavedListing.price(c, r.plate)
-        if (asking > 0 && price != null && price.mid > 0) {
+        val ref = Levi.reference(c, r.plate, price)
+        if (asking > 0 && ref != null) {
+            val (rv, src) = ref
             when {
-                asking < price.low * 0.85 -> {} // «подозрительно дёшево» уже в расхождениях
-                asking <= price.mid -> { pros += "Цена не выше рынка"; v += 5 }
-                asking > price.high -> { cons += "Дороже рынка"; v -= 5 }
+                asking < rv * 0.8 -> {} // «подозрительно дёшево» — отдельно в расхождениях
+                asking <= rv -> { pros += "Цена не выше: $src"; v += 5 }
+                asking > rv * 1.1 -> { cons += "Дороже, чем $src, на ${((asking - rv) * 100 / rv)}%"; v -= 5 }
             }
         }
         if (r.recalls.isEmpty() && Facts.flags(c, r).none { it.level > 0 }) pros += "Чисто по базам Минтранса"

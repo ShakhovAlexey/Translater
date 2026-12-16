@@ -36,6 +36,7 @@ object Negotiate {
         val info = buildString {
             appendLine("Машина: ${Facts.title(c, r)}, ${Facts.s(car, "ramat_gimur")}, пробег на тесте ${Facts.km(r) ?: "?"} км, рук ${r.owners.size}")
             appendLine("Продавец просит: ${if (asking > 0) "${asking.sp()} ₪" else "неизвестно"}")
+            appendLine("Мехирон Леви Ицхака: ${Levi.get(c, r.plate)?.let { "${it.price.sp()} ₪ (${it.note})" } ?: "нет"} — если есть, это главный ориентир для торга в Израиле")
             appendLine("Оценка рынка: ${est?.takeIf { it.priceMid > 0 }?.let { "${it.priceLow.sp()}–${it.priceHigh.sp()} ₪, середина ${it.priceMid.sp()}" } ?: "нет"}")
             appendLine("Флаги из баз: ${flags.joinToString("; ").ifEmpty { "нет" }}")
             appendLine("Расхождения с объявлением: ${mism.joinToString("; ").ifEmpty { "нет / не проверяли" }}")
@@ -99,7 +100,7 @@ object Compare {
         return buildString {
             appendLine("Номер ${r.plate}: ${Facts.title(c, r)}, ${Facts.s(car, "ramat_gimur")}")
             appendLine("Пробег ${Facts.km(r) ?: "?"} км, рук ${r.owners.size}, владения: ${r.owners.joinToString(",") { it.second }}")
-            appendLine("Просят: ${SavedListing.price(c, r.plate).takeIf { it > 0 }?.sp() ?: "?"} ₪, оценка: ${est?.priceMid?.takeIf { it > 0 }?.sp() ?: "?"} ₪")
+            appendLine("Просят: ${SavedListing.price(c, r.plate).takeIf { it > 0 }?.sp() ?: "?"} ₪, Леви Ицхак: ${Levi.get(c, r.plate)?.price?.sp() ?: "?"} ₪, оценка ИИ: ${est?.priceMid?.takeIf { it > 0 }?.sp() ?: "?"} ₪")
             appendLine("Расходы в месяц: ${cost?.total?.sp() ?: "?"} ₪")
             appendLine("Флаги: ${Facts.flags(c, r).filter { it.level > 0 }.joinToString("; ") { it.text }.ifEmpty { "нет" }}")
             appendLine("Расхождения с объявлением: ${SavedListing.mismatches(c, r.plate).filter { it.level > 0 }.joinToString("; ") { it.text }.ifEmpty { "нет/не проверяли" }}")
