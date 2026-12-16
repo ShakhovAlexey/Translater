@@ -1,5 +1,6 @@
 <resources>
     <string name="app_name">Машина по номеру</string>
+    <string name="levi_service_desc">Автоматически узнаёт цену в приложении мехирона Леви Ицхака: вписывает номер машины, нажимает поиск и читает цену с экрана. Работает только с приложением Леви Ицхака и только когда ты сам нажал «Узнать автоматически».</string>
     <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:colorAccent">@color/accent</item>

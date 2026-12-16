@@ -1,0 +1,175 @@
+package lab.printix.carcheck
+
+import android.accessibilityservice.AccessibilityService
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Toast
+import java.io.File
+
+/**
+ * Автоматизация мехирона Леви Ицхака через «Специальные возможности»:
+ * открыли их приложение → нашли поле номера → вписали → нажали поиск → дождались цены →
+ * отдали текст экрана Claude → сохранили цену → вернулись в карточку машины.
+ * Работает только пока есть задание (человек сам нажал кнопку) и только с приложением Леви Ицхака.
+ */
+class LeviService : AccessibilityService() {
+    private val h = Handler(Looper.getMainLooper())
+    private var scheduled = false
+    private var lastDump = ""
+
+    override fun onAccessibilityEvent(e: AccessibilityEvent?) {
+        val job = LeviJob.current ?: return
+        val pkg = e?.packageName?.toString() ?: return
+        if (pkg != job.pkg) return
+        if (!scheduled) { scheduled = true; h.postDelayed({ scheduled = false; step() }, 700) }
+    }
+
+    override fun onInterrupt() {}
+
+    private fun step() {
+        val job = LeviJob.current ?: return
+        if (System.currentTimeMillis() - job.started > 75_000) { finish(job, null, "не дождался цены за 75 секунд"); return }
+        val root = windows.mapNotNull { it.root }.firstOrNull { it.packageName?.toString() == job.pkg } ?: rootInActiveWindow ?: return
+        if (root.packageName?.toString() != job.pkg) return
+        val nodes = mutableListOf<AccessibilityNodeInfo>(); collect(root, nodes)
+        val texts = nodes.mapNotNull { n -> listOfNotNull(n.text?.toString(), n.contentDescription?.toString(), n.hintText()).joinToString(" | ").takeIf { it.isNotBlank() } }
+        dump(nodes)
+
+        when (job.stage) {
+            0 -> {
+                val edit = nodes.filter { it.isEditable }.sortedByDescending { score(it) }.firstOrNull()?.takeIf { score(it) > -10 }
+                if (edit != null) {
+                    edit.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                    edit.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,
+                        Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, job.plate) })
+                    h.postDelayed({
+                        val btn = findButton(root, SEARCH, exclude = edit)
+                        when {
+                            btn != null -> click(btn)
+                            Build.VERSION.SDK_INT >= 30 -> edit.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+                        }
+                        job.stage = 1; job.typedAt = System.currentTimeMillis()
+                    }, 600)
+                    job.stage = -1 // ждём отложенное нажатие
+                    return
+                }
+                // поля нет: закрыть рекламу или перейти к «поиску по номеру»
+                if (job.clicks < 4) {
+                    (findButton(root, CLOSE) ?: findButton(root, BY_PLATE))?.let { click(it); job.clicks++ }
+                }
+            }
+            1 -> {
+                val all = texts.joinToString("\n")
+                val hasPrice = PRICE.containsMatchIn(all) && (all.contains("₪") || all.contains("מחיר") || all.contains("ש\"ח"))
+                if (!hasPrice) {
+                    if (job.clicks < 6) findButton(root, CLOSE)?.let { click(it); job.clicks++ }
+                    return
+                }
+                if (System.currentTimeMillis() - job.typedAt < 1500) return
+                if (all != job.lastText) { job.lastText = all; return } // ждём, пока экран перестанет меняться
+                job.stage = 2
+                Thread {
+                    val res = try { Levi.readText(this, all, job.plate) } catch (ex: Exception) { null }
+                    h.post {
+                        if (res == null) finish(job, null, "не смог прочитать цену с экрана")
+                        else { Levi.save(this, job.plate, res.optLong("price"), res.optLong("base"), res.optString("note")); finish(job, res.optLong("price"), null) }
+                    }
+                }.start()
+            }
+        }
+    }
+
+    private fun finish(job: LeviJob.Job, price: Long?, err: String?) {
+        LeviJob.current = null
+        LeviJob.status.value = if (price != null) "Леви Ицхак: ${price.sp()} ₪" else "Не получилось: $err"
+        Toast.makeText(this, LeviJob.status.value, Toast.LENGTH_LONG).show()
+        startActivity(Intent(this, MainActivity::class.java).putExtra("levi_plate", job.plate)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+    }
+
+    // ---------- помощники ----------
+
+    private fun collect(n: AccessibilityNodeInfo?, out: MutableList<AccessibilityNodeInfo>, depth: Int = 0) {
+        if (n == null || depth > 40 || out.size > 600) return
+        if (n.isVisibleToUser) out += n
+        for (i in 0 until n.childCount) collect(n.getChild(i), out, depth + 1)
+    }
+
+    private fun AccessibilityNodeInfo.hintText(): String? = if (Build.VERSION.SDK_INT >= 26) hintText?.toString() else null
+
+    /** Насколько поле похоже на поле номера машины. */
+    private fun score(n: AccessibilityNodeInfo): Int {
+        val t = listOfNotNull(n.text?.toString(), n.hintText(), n.contentDescription?.toString(), n.viewIdResourceName).joinToString(" ").lowercase()
+        var s = 0
+        if (PLATE_WORDS.any { t.contains(it) }) s += 10
+        if (listOf("טלפון", "phone", "נייד", "mail", "מייל", "שם").any { t.contains(it) }) s -= 30 // не поле входа
+        if (n.inputType and 0x2 != 0) s += 3 // числовая клавиатура
+        if (n.isFocused) s += 1
+        return s
+    }
+
+    private fun findButton(root: AccessibilityNodeInfo, words: List<String>, exclude: AccessibilityNodeInfo? = null): AccessibilityNodeInfo? {
+        val all = mutableListOf<AccessibilityNodeInfo>(); collect(root, all)
+        return all.firstOrNull { n ->
+            n != exclude && !n.isEditable &&
+                listOfNotNull(n.text?.toString(), n.contentDescription?.toString(), n.viewIdResourceName).joinToString(" ").lowercase()
+                    .let { t -> t.length < 40 && words.any { w -> if (w.length <= 2) t.trim() == w else t.contains(w) } }
+        }
+    }
+
+    private fun click(n: AccessibilityNodeInfo) {
+        var x: AccessibilityNodeInfo? = n
+        while (x != null && !x.isClickable) x = x.parent
+        (x ?: n).performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    }
+
+    /** Снимок структуры экрана — для «отчёта для Claude», если автоматизация не сработала. */
+    private fun dump(nodes: List<AccessibilityNodeInfo>) {
+        val s = nodes.joinToString("\n") { n ->
+            listOfNotNull(n.className?.toString()?.substringAfterLast('.'), n.viewIdResourceName?.substringAfter(":id/"),
+                n.text?.toString()?.take(60)?.let { "\"$it\"" }, n.hintText()?.let { "hint=$it" },
+                n.contentDescription?.toString()?.take(40)?.let { "desc=$it" },
+                if (n.isEditable) "EDIT" else null, if (n.isClickable) "CLICK" else null).joinToString(" ")
+        }
+        if (s == lastDump) return
+        lastDump = s
+        val f = File(filesDir, "levi_dump.txt")
+        val old = if (f.exists()) f.readText().takeLast(40_000) else ""
+        f.writeText(old + "\n===== " + java.text.SimpleDateFormat("HH:mm:ss").format(java.util.Date()) + " stage=${LeviJob.current?.stage}\n" + s)
+    }
+
+    companion object {
+        val PLATE_WORDS = listOf("רישוי", "מספר", "לוחית", "plate", "license", "licence", "car_number", "carnumber", "number")
+        val SEARCH = listOf("חפש", "חיפוש", "בדוק", "בדיקה", "הצג", "קבל", "מצא", "המשך", "search", "submit", "find")
+        val CLOSE = listOf("סגור", "דלג", "close", "skip", "dismiss", "לא תודה", "x", "✕", "×")
+        val BY_PLATE = listOf("לפי מספר", "מספר רישוי", "לוחית", "חיפוש לפי", "by plate")
+        val PRICE = Regex("""\d{1,3}[,.]\d{3}""")
+
+        fun enabled(c: Context): Boolean {
+            val list = Settings.Secure.getString(c.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
+            val me = ComponentName(c, LeviService::class.java).flattenToString()
+            return list.split(':').any { it.equals(me, true) }
+        }
+    }
+}
+
+/** Текущее задание автоматизации. */
+object LeviJob {
+    class Job(val plate: String, val pkg: String) {
+        val started = System.currentTimeMillis()
+        @Volatile var stage = 0
+        var typedAt = 0L
+        var clicks = 0
+        var lastText = ""
+    }
+    @Volatile var current: Job? = null
+    val status = androidx.compose.runtime.mutableStateOf("")
+}
