@@ -82,7 +82,6 @@ sealed class Screen {
     data class Shared(val uris: List<Uri>) : Screen()
     data class Compare(val plates: List<String>) : Screen()
     data class LeviImport(val uri: Uri) : Screen()
-    data class AccidentImport(val uri: Uri) : Screen()
     object Settings : Screen()
 }
 
@@ -107,7 +106,6 @@ class MainActivity : ComponentActivity() {
                     else @Suppress("DEPRECATION") i.getParcelableExtra(Intent.EXTRA_STREAM)
                 val text = i.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
                 shared.value = when {
-                    uri != null && (i.type ?: "").contains("pdf") -> Screen.AccidentImport(uri)
                     uri != null -> Screen.Shared(listOf(uri))
                     text.isNotBlank() -> Screen.Listing(emptyList(), text)  // ссылка/текст из Yad2 → проверка объявления
                     else -> null
@@ -138,9 +136,7 @@ fun App(shared: MutableState<Screen?>) {
                 is Screen.Listing -> ListingScreen(s.images, s.text, onOpenCar = { screen = Screen.Result(it) }, onBack = { screen = Screen.Home })
                 is Screen.Shared -> SharedChoice(s.uris, onPlate = { screen = Screen.Photo(s.uris[0]) },
                     onListing = { screen = Screen.Listing(s.uris, "") }, onLevi = { screen = Screen.LeviImport(s.uris[0]) },
-                    onAccident = { screen = Screen.AccidentImport(s.uris[0]) },
                     onBack = { screen = Screen.Home })
-                is Screen.AccidentImport -> AccidentImportScreen(s.uri, onDone = { screen = Screen.Result(it) }, onBack = { screen = Screen.Home })
                 is Screen.LeviImport -> LeviImportScreen(s.uri, onDone = { screen = Screen.Result(it) }, onBack = { screen = Screen.Home })
                 is Screen.Photo -> PhotoScreen(s.uri, onPlate = { Photos.saveOwn(ctx, s.uri, it); screen = Screen.Result(it) }, onBack = { screen = Screen.Home })
                 is Screen.Result -> ResultScreen(s.plate, onBack = { screen = Screen.Home })
@@ -446,7 +442,7 @@ fun CarDetails(r: Gov.Report, price: Ai.Price?, busy: Boolean, priceErr: String?
     val m = { k: String -> Facts.s(r.model, k) }
     val tr = { v: String -> Ru.tr(c, v) }
 
-    val score = remember(r, price, Levi.version.intValue, KmStore.version.intValue, Accidents.version.intValue) { Scoring.of(c, r, price) }
+    val score = remember(r, price, Levi.version.intValue, KmStore.version.intValue) { Scoring.of(c, r, price) }
     Hero(r, score, price)
 
     val fl = Facts.flags(c, r)
@@ -476,14 +472,6 @@ fun CarDetails(r: Gov.Report, price: Ai.Price?, busy: Boolean, priceErr: String?
 
     }
     if (car == null) return
-
-    Accidents.version.intValue
-    val acc = Accidents.get(c, r.plate)
-    Section("🚑", "ДТП и страховые выплаты",
-        badge = when { acc == null -> if (Accidents.signals(r).isEmpty()) "нет отчёта" else "есть признаки"; acc.totalLoss -> "полная гибель"
-            Accidents.serious(acc).isEmpty() -> "чисто"; else -> "аварий: ${Accidents.serious(acc).size}" },
-        badgeColor = when { acc == null -> if (Accidents.signals(r).isEmpty()) Pal.Muted else Pal.Warn; acc.totalLoss -> Pal.Bad
-            Accidents.serious(acc).isEmpty() -> Pal.Ok; else -> Pal.Warn }) { AccidentCard(r) }
 
     @Suppress("UNUSED_VARIABLE") val lv = Levi.version.intValue
     Section("💰", "Цена и торг", badge = Levi.reference(c, r.plate, price)?.let { (v, src) -> (if (src == "Леви Ицхак") "Л.И. " else "≈ ") + "${v.sp()} ₪" } ?: "") {
@@ -689,7 +677,7 @@ fun SettingsScreen(onBack: () -> Unit) {
 // ---------- поделились картинкой: номер или объявление? ----------
 
 @Composable
-fun SharedChoice(uris: List<Uri>, onPlate: () -> Unit, onListing: () -> Unit, onLevi: () -> Unit, onAccident: () -> Unit, onBack: () -> Unit) {
+fun SharedChoice(uris: List<Uri>, onPlate: () -> Unit, onListing: () -> Unit, onLevi: () -> Unit, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Header("Что на картинке?", onBack)
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -701,9 +689,6 @@ fun SharedChoice(uris: List<Uri>, onPlate: () -> Unit, onListing: () -> Unit, on
             }
             OutlinedButton(onClick = onLevi, modifier = Modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(18.dp)) {
                 Text("💰  Цена Леви Ицхака", fontSize = 18.sp, color = Pal.Text)
-            }
-            OutlinedButton(onClick = onAccident, modifier = Modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(18.dp)) {
-                Text("🚑  Отчёт о ДТП (страховые)", fontSize = 18.sp, color = Pal.Text)
             }
         }
     }
