@@ -530,21 +530,10 @@ fun CarDetails(r: Gov.Report, price: Ai.Price?, busy: Boolean, priceErr: String?
         Row2("Уровень безопасности", r.model?.optInt("ramat_eivzur_betihuty", -1)?.takeIf { it >= 0 }?.let { "$it из 8" }
             ?: car.optInt("ramat_eivzur_betihuty", -1).takeIf { it > 0 }?.let { "$it из 8" } ?: "")
         Row2("Группа загрязнения", (r.model?.optInt("kvutzat_zihum") ?: car.optInt("kvutzat_zihum")).takeIf { it > 0 }?.let { "$it из 15" } ?: "")
-        val extras = buildList {
-            val j = r.model
-            if (j != null) {
-                if (j.optInt("mazgan_ind") == 1) add("кондиционер")
-                if (j.optInt("halon_bagg_ind") == 1) add("люк")
-                if (j.optInt("matzlemat_reverse_ind") == 1) add("камера заднего вида")
-                if (j.optInt("bakarat_shyut_adaptivit_ind") == 1) add("адаптивный круиз")
-                if (j.optInt("bakarat_stiya_menativ_ind") == 1) add("удержание в полосе")
-                if (j.optInt("nitur_merhak_milfanim_ind") == 1) add("контроль дистанции")
-                if (j.optInt("zihuy_beshetah_nistar_ind") == 1) add("слепые зоны")
-                if (j.optInt("galgaley_sagsoget_kala_ind") == 1) add("литые диски")
-            }
-        }
-        if (extras.isNotEmpty()) Row2("Оснащение", extras.joinToString(", "))
     }
+
+    // Оснащение — полный список: что есть и чего нет
+    r.model?.let { EquipmentCard(it) }
 
     // Владельцы
     Card {
@@ -661,5 +650,59 @@ fun SharedChoice(uris: List<Uri>, onPlate: () -> Unit, onListing: () -> Unit, on
                 Text("🔎  Скриншот объявления", fontSize = 18.sp, color = Pal.Text)
             }
         }
+    }
+}
+
+/** Пункты оснащения из базы моделей Минтранса (поле → название). */
+private val equipment = listOf(
+    "Комфорт" to listOf(
+        "mazgan_ind" to "кондиционер", "halon_bagg_ind" to "люк", "galgaley_sagsoget_kala_ind" to "литые диски",
+        "hege_koah_ind" to "усилитель руля", "matzlemat_reverse_ind" to "камера заднего вида",
+        "teura_automatit_benesiya_kadima_ind" to "автовключение фар", "shlita_automatit_beorot_gvohim_ind" to "авто-дальний свет",
+    ),
+    "Безопасность" to listOf(
+        "abs_ind" to "ABS", "bakarat_yatzivut_ind" to "стабилизация (ESP)", "maarechet_ezer_labalam_ind" to "помощь при торможении",
+        "hayshaney_lahatz_avir_batzmigim_ind" to "датчики давления в шинах", "hayshaney_hagorot_ind" to "датчики ремней",
+    ),
+    "Помощники водителю" to listOf(
+        "bakarat_shyut_adaptivit_ind" to "адаптивный круиз", "bakarat_stiya_menativ_ind" to "удержание в полосе",
+        "nitur_merhak_milfanim_ind" to "контроль дистанции", "zihuy_matzav_hitkarvut_mesukenet_ind" to "предупреждение о столкновении",
+        "zihuy_holchey_regel_ind" to "распознавание пешеходов", "zihuy_beshetah_nistar_ind" to "контроль слепых зон",
+        "zihuy_tamrurey_tnua_ind" to "распознавание знаков", "blima_otomatit_nesia_leahor" to "автотормоз задним ходом",
+        "blimat_hirum_lifnei_holhei_regel_ofanaim" to "автотормоз перед пешеходом/велосипедом",
+        "zihuy_rechev_do_galgali" to "распознавание мотоциклов", "bakarat_mehirut_isa" to "ограничитель скорости (ISA)",
+    ),
+)
+
+@Composable
+fun EquipmentCard(m: org.json.JSONObject) {
+    // значение: 1 — есть, 0 — нет, пусто — нет данных
+    fun has(k: String): Boolean? {
+        if (!m.has(k) || m.isNull(k)) return null
+        return when (m.optString(k).trim()) { "1", "1.0", "true" -> true; "0", "0.0", "false" -> false; "" -> null; else -> m.optInt(k, 0) > 0 }
+    }
+    val all = equipment.flatMap { it.second }
+    val yes = all.count { has(it.first) == true }
+    val known = all.count { has(it.first) != null }
+    if (known == 0) return
+    Card {
+        SectionTitle("🧰 Оснащение: есть $yes из $known")
+        val windows = m.optInt("mispar_halonot_hashmal", 0)
+        if (windows > 0) Row2("Электростеклоподъёмники", "$windows")
+        equipment.forEach { (group, items) ->
+            val known2 = items.filter { has(it.first) != null }
+            if (known2.isEmpty()) return@forEach
+            Text(group, color = Pal.Text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
+            known2.sortedByDescending { has(it.first) == true }.forEach { (k, name) ->
+                val on = has(k) == true
+                Row(Modifier.padding(vertical = 2.dp)) {
+                    Text(if (on) "✓" else "✗", color = if (on) Pal.Ok else Pal.Bad, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.width(22.dp))
+                    Text(name, color = if (on) Pal.Text else Pal.Muted, fontSize = 14.sp)
+                }
+            }
+        }
+        Text("По данным Минтранса для этой комплектации. Допы, поставленные потом, тут не видны.", color = Pal.Muted, fontSize = 12.sp,
+            modifier = Modifier.padding(top = 6.dp))
     }
 }
