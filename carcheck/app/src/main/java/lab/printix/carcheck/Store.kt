@@ -1,0 +1,49 @@
+package lab.printix.carcheck
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Настройки и история проверенных машин (последние 100). */
+object Store {
+    private fun sp(c: Context) = c.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    fun apiKey(c: Context) = sp(c).getString("api_key", "")!!.trim()
+    fun setApiKey(c: Context, v: String) = sp(c).edit().putString("api_key", v.trim()).apply()
+    fun autoPrice(c: Context) = sp(c).getBoolean("auto_price", true)
+    fun setAutoPrice(c: Context, v: Boolean) = sp(c).edit().putBoolean("auto_price", v).apply()
+
+    class Item(val plate: String, val title: String, val time: Long, val priceMid: Long, val priceLow: Long, val priceHigh: Long, val note: String)
+
+    fun history(c: Context): List<Item> {
+        val arr = try { JSONArray(sp(c).getString("history", "[]")) } catch (e: Exception) { JSONArray() }
+        return (0 until arr.length()).map { arr.getJSONObject(it) }.map {
+            Item(it.getString("p"), it.optString("t"), it.optLong("ts"), it.optLong("mid"), it.optLong("lo"), it.optLong("hi"), it.optString("n"))
+        }
+    }
+
+    fun find(c: Context, plate: String) = history(c).firstOrNull { it.plate == plate }
+
+    fun save(c: Context, plate: String, title: String, price: Ai.Price? = null) {
+        val old = find(c, plate)
+        val list = history(c).filter { it.plate != plate }.toMutableList()
+        list.add(0, Item(plate, title, System.currentTimeMillis(),
+            price?.mid ?: old?.priceMid ?: 0, price?.low ?: old?.priceLow ?: 0, price?.high ?: old?.priceHigh ?: 0,
+            price?.note ?: old?.note ?: ""))
+        val arr = JSONArray()
+        list.take(100).forEach {
+            arr.put(JSONObject().put("p", it.plate).put("t", it.title).put("ts", it.time)
+                .put("mid", it.priceMid).put("lo", it.priceLow).put("hi", it.priceHigh).put("n", it.note))
+        }
+        sp(c).edit().putString("history", arr.toString()).apply()
+    }
+
+    fun remove(c: Context, plate: String) {
+        val arr = JSONArray()
+        history(c).filter { it.plate != plate }.forEach {
+            arr.put(JSONObject().put("p", it.plate).put("t", it.title).put("ts", it.time)
+                .put("mid", it.priceMid).put("lo", it.priceLow).put("hi", it.priceHigh).put("n", it.note))
+        }
+        sp(c).edit().putString("history", arr.toString()).apply()
+    }
+}

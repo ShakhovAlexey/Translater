@@ -1,0 +1,582 @@
+package lab.printix.carcheck
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+object Pal {
+    val Bg = Color(0xFF0E1621)
+    val Card = Color(0xFF17212B)
+    val Card2 = Color(0xFF1E2C3A)
+    val Accent = Color(0xFFFFC400)   // жёлтый, как израильский номер
+    val Blue = Color(0xFF5AA9FF)
+    val Text = Color(0xFFE8EEF4)
+    val Muted = Color(0xFF8A9BAD)
+    val Line = Color(0xFF2A3A4A)
+    val Ok = Color(0xFF4CD27A)
+    val Warn = Color(0xFFFFB020)
+    val Bad = Color(0xFFF2667A)
+}
+
+private val scheme = darkColorScheme(
+    primary = Pal.Accent, onPrimary = Color(0xFF1A1400), background = Pal.Bg, surface = Pal.Card,
+    onBackground = Pal.Text, onSurface = Pal.Text, surfaceVariant = Pal.Card2, onSurfaceVariant = Pal.Muted,
+    secondaryContainer = Color(0xFF3A3010), onSecondaryContainer = Pal.Accent, outline = Pal.Line
+)
+
+sealed class Screen {
+    object Home : Screen()
+    data class Photo(val uri: Uri) : Screen()
+    data class Result(val plate: String) : Screen()
+    object Settings : Screen()
+}
+
+class MainActivity : ComponentActivity() {
+    private val shared = mutableStateOf<Uri?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Updater.check(this, quiet = true)
+        handle(intent)
+        setContent { MaterialTheme(colorScheme = scheme) { App(shared) } }
+    }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handle(intent) }
+
+    private fun handle(i: Intent?) {
+        if (i?.action != Intent.ACTION_SEND) return
+        val uri = if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            else @Suppress("DEPRECATION") i.getParcelableExtra(Intent.EXTRA_STREAM)
+        if (uri != null) shared.value = uri
+    }
+}
+
+@Composable
+fun App(shared: MutableState<Uri?>) {
+    var screen by remember { mutableStateOf<Screen>(Screen.Home) }
+    LaunchedEffect(shared.value) { shared.value?.let { screen = Screen.Photo(it); shared.value = null } }
+    if (screen != Screen.Home) BackHandler { screen = Screen.Home }
+    Surface(Modifier.fillMaxSize(), color = Pal.Bg) {
+        Box(Modifier.systemBarsPadding()) {
+            when (val s = screen) {
+                Screen.Home -> HomeScreen(onPhoto = { screen = Screen.Photo(it) }, onPlate = { screen = Screen.Result(it) },
+                    onSettings = { screen = Screen.Settings })
+                is Screen.Photo -> PhotoScreen(s.uri, onPlate = { screen = Screen.Result(it) }, onBack = { screen = Screen.Home })
+                is Screen.Result -> ResultScreen(s.plate, onBack = { screen = Screen.Home })
+                Screen.Settings -> SettingsScreen(onBack = { screen = Screen.Home })
+            }
+        }
+    }
+}
+
+// ---------- общие элементы ----------
+
+@Composable
+fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Pal.Card).padding(16.dp), content = content)
+}
+
+@Composable
+fun Header(title: String, onBack: (() -> Unit)? = null, action: (@Composable () -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Назад", tint = Pal.Text) }
+        else Spacer(Modifier.width(12.dp))
+        Text(title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = Pal.Text, modifier = Modifier.weight(1f))
+        action?.invoke()
+    }
+}
+
+/** Жёлтая табличка как израильский номер. */
+@Composable
+fun PlateBadge(plate: String, big: Boolean = true) {
+    Row(Modifier.clip(RoundedCornerShape(8.dp)).background(Pal.Accent).border(2.dp, Color.Black, RoundedCornerShape(8.dp)),
+        verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.background(Color(0xFF1F4FA8)).padding(horizontal = 6.dp, vertical = if (big) 8.dp else 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("IL", color = Color.White, fontSize = if (big) 13.sp else 9.sp, fontWeight = FontWeight.Bold)
+        }
+        Text(Plate.pretty(plate), color = Color.Black, fontSize = if (big) 30.sp else 17.sp, fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace, modifier = Modifier.padding(horizontal = if (big) 14.dp else 8.dp, vertical = 2.dp))
+    }
+}
+
+@Composable
+fun Row2(label: String, value: String) {
+    if (value.isBlank()) return
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Text(label, color = Pal.Muted, fontSize = 14.sp, modifier = Modifier.weight(0.45f))
+        Text(value, color = Pal.Text, fontSize = 14.sp, modifier = Modifier.weight(0.55f))
+    }
+}
+
+@Composable
+fun SectionTitle(t: String) {
+    Text(t, color = Pal.Accent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 6.dp))
+}
+
+fun newPhotoUri(c: Context): Uri {
+    val dir = File(c.cacheDir, "photos").apply { mkdirs() }
+    dir.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 3_600_000 }?.forEach { it.delete() }
+    val f = File(dir, "plate_${System.currentTimeMillis()}.jpg")
+    return FileProvider.getUriForFile(c, "${c.packageName}.files", f)
+}
+
+fun openUrl(c: Context, url: String) {
+    try { c.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    catch (e: Exception) { Toast.makeText(c, "Не удалось открыть ссылку", Toast.LENGTH_SHORT).show() }
+}
+
+fun copy(c: Context, text: String) {
+    (c.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("car", text))
+    Toast.makeText(c, "Скопировано", Toast.LENGTH_SHORT).show()
+}
+
+// ---------- главный экран ----------
+
+@Composable
+fun HomeScreen(onPhoto: (Uri) -> Unit, onPlate: (String) -> Unit, onSettings: () -> Unit) {
+    val c = LocalContext.current
+    var pending by remember { mutableStateOf<Uri?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> pending?.let { if (ok) onPhoto(it) } }
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let(onPhoto) }
+    var manual by remember { mutableStateOf("") }
+    var history by remember { mutableStateOf(Store.history(c)) }
+
+    Column(Modifier.fillMaxSize()) {
+        Header("Машина по номеру", action = { IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, "Настройки", tint = Pal.Muted) } })
+        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item { UpdateBanner() }
+            if (Store.apiKey(c).isEmpty()) item {
+                Card(Modifier.clickable { onSettings() }) {
+                    Text("Нужен ключ Claude API для цены", color = Pal.Warn, fontWeight = FontWeight.SemiBold)
+                    Text("Данные из баз работают и без него. Нажми, чтобы вставить ключ (тот же, что в переводчике).", color = Pal.Muted, fontSize = 13.sp)
+                }
+            }
+            item {
+                Button(onClick = { val u = newPhotoUri(c); pending = u; camera.launch(u) },
+                    modifier = Modifier.fillMaxWidth().height(72.dp), shape = RoundedCornerShape(18.dp)) {
+                    Text("📷  Сфотографировать номер", fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            item {
+                OutlinedButton(onClick = { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(18.dp)) {
+                    Text("🖼  Выбрать фото из галереи", fontSize = 16.sp, color = Pal.Text)
+                }
+            }
+            item {
+                Card {
+                    Text("Или введи номер вручную", color = Pal.Muted, fontSize = 13.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(manual, { manual = it.filter { ch -> ch.isDigit() || ch == '-' }.take(10) },
+                            placeholder = { Text("12-345-67") }, singleLine = true, modifier = Modifier.weight(1f),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { if (Plate.valid(manual)) onPlate(Plate.clean(manual)) }))
+                        Spacer(Modifier.width(8.dp))
+                        Button(onClick = { onPlate(Plate.clean(manual)) }, enabled = Plate.valid(manual), shape = RoundedCornerShape(14.dp)) { Text("Проверить") }
+                    }
+                }
+            }
+            if (history.isNotEmpty()) item { Text("Проверенные машины", color = Pal.Muted, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp)) }
+            items(history, key = { it.plate }) { h ->
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Pal.Card).clickable { onPlate(h.plate) }.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    PlateBadge(h.plate, big = false)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(h.title, color = Pal.Text, fontSize = 15.sp, maxLines = 1)
+                        val price = if (h.priceMid > 0) "≈ ${h.priceMid.sp()} ₪" else ""
+                        val date = SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date(h.time))
+                        Text(listOf(price, date).filter { it.isNotEmpty() }.joinToString(" · "), color = Pal.Muted, fontSize = 13.sp)
+                    }
+                    IconButton(onClick = { Store.remove(c, h.plate); history = Store.history(c) }) {
+                        Icon(Icons.Filled.Delete, "Удалить", tint = Pal.Muted)
+                    }
+                }
+            }
+            item { Spacer(Modifier.height(24.dp)) }
+        }
+    }
+}
+
+@Composable
+fun UpdateBanner() {
+    val c = LocalContext.current
+    when (val s = Updater.state.value) {
+        is Updater.State.Available -> Card(Modifier.clickable { Updater.install(c, s.info) }) {
+            Text("Есть обновление: ${s.info.name}", color = Pal.Accent, fontWeight = FontWeight.SemiBold)
+            Text("Нажми, чтобы установить", color = Pal.Muted, fontSize = 13.sp)
+        }
+        is Updater.State.Downloading -> Card { Text("Скачиваю обновление… ${s.percent}%", color = Pal.Text) }
+        is Updater.State.Installing -> Card { Text("Устанавливаю…", color = Pal.Text) }
+        else -> {}
+    }
+}
+
+// ---------- распознавание фото ----------
+
+@Composable
+fun PhotoScreen(uri: Uri, onPlate: (String) -> Unit, onBack: () -> Unit) {
+    val c = LocalContext.current
+    var status by remember { mutableStateOf("Ищу номер на фото…") }
+    var found by remember { mutableStateOf<List<String>?>(null) }
+    var manual by remember { mutableStateOf("") }
+
+    LaunchedEffect(uri) {
+        var list = Ocr.plates(c, uri)
+        if (list.isEmpty() && Store.apiKey(c).isNotEmpty()) {
+            status = "На телефоне не нашёл, спрашиваю Claude…"
+            list = try { withContext(Dispatchers.IO) { Ai.plateFromPhoto(c, uri) } } catch (e: Exception) { emptyList() }
+        }
+        if (list.size == 1) onPlate(list[0]) else found = list
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Header("Номер с фото", onBack)
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            val f = found
+            if (f == null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp); Spacer(Modifier.width(12.dp))
+                    Text(status, color = Pal.Text)
+                }
+            } else {
+                if (f.isEmpty()) Text("Номер не распознан. Попробуй сфотографировать ближе и ровнее, или введи вручную.", color = Pal.Warn)
+                else {
+                    Text("Нашёл несколько номеров — выбери нужный:", color = Pal.Text)
+                    f.forEach { p -> Box(Modifier.clickable { onPlate(p) }) { PlateBadge(p) } }
+                }
+                Card {
+                    Text("Ввести вручную", color = Pal.Muted, fontSize = 13.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(manual, { manual = it.filter { ch -> ch.isDigit() || ch == '-' }.take(10) }, singleLine = true,
+                            modifier = Modifier.weight(1f), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                        Spacer(Modifier.width(8.dp))
+                        Button(onClick = { onPlate(Plate.clean(manual)) }, enabled = Plate.valid(manual)) { Text("Проверить") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------- карточка машины ----------
+
+@Composable
+fun ResultScreen(plate: String, onBack: () -> Unit) {
+    val c = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var report by remember { mutableStateOf<Gov.Report?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var trTick by remember { mutableIntStateOf(0) }
+    var price by remember { mutableStateOf<Ai.Price?>(null) }
+    var priceBusy by remember { mutableStateOf(false) }
+    var priceErr by remember { mutableStateOf<String?>(null) }
+    val cached = remember { Store.find(c, plate) }
+    var attempt by remember { mutableIntStateOf(0) }
+
+    fun loadPrice(r: Gov.Report) {
+        if (priceBusy) return
+        priceBusy = true; priceErr = null
+        scope.launch {
+            try {
+                val p = withContext(Dispatchers.IO) { Ai.price(c, r) }
+                price = p; Store.save(c, plate, Facts.title(c, r), p)
+            } catch (e: Exception) { priceErr = e.message ?: "ошибка" }
+            priceBusy = false
+        }
+    }
+
+    LaunchedEffect(plate, attempt) {
+        error = null
+        val r = try { Gov.lookup(plate) } catch (e: Exception) { error = "Нет связи с базой Минтранса (data.gov.il). Проверь интернет."; return@LaunchedEffect }
+        report = r
+        if (r.car != null) Store.save(c, plate, Facts.title(c, r))
+        // перевод слов, которых нет в словаре
+        if (Store.apiKey(c).isNotEmpty() && r.car != null) {
+            val vals = listOf(r.car, r.model).flatMap { j -> j?.keys()?.asSequence()?.map { j.optString(it) }?.toList() ?: emptyList() } +
+                r.owners.map { it.second } + listOf(Facts.s(r.history, "mkoriut_nm"))
+            val miss = Ru.missing(c, vals.filter { Ru.hasHebrew(it) && it.length < 60 })
+            if (miss.isNotEmpty()) try {
+                Ru.remember(c, withContext(Dispatchers.IO) { Ai.translate(c, miss) }); trTick++
+            } catch (_: Exception) {}
+        }
+        val fresh = cached != null && cached.priceMid > 0 && System.currentTimeMillis() - cached.time < 7L * 24 * 3600 * 1000
+        if (fresh) price = Ai.Price(cached!!.priceLow, cached.priceHigh, cached.priceMid, cached.note, emptyList())
+        else if (r.car != null && Store.apiKey(c).isNotEmpty() && Store.autoPrice(c)) loadPrice(r)
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Header("Проверка", onBack)
+        val r = report
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { PlateBadge(plate) }
+            if (error != null) {
+                Text(error!!, color = Pal.Bad)
+                Button(onClick = { attempt++ }) { Text("Повторить") }
+                return@Column
+            }
+            if (r == null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp); Spacer(Modifier.width(12.dp))
+                    Text("Ищу в базах Минтранса…", color = Pal.Text)
+                }
+                return@Column
+            }
+            key(trTick) { CarDetails(r, price, priceBusy, priceErr, onPrice = { loadPrice(r) }) }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+fun CarDetails(r: Gov.Report, price: Ai.Price?, busy: Boolean, priceErr: String?, onPrice: () -> Unit) {
+    val c = LocalContext.current
+    val car = r.car
+    val s = { k: String -> Facts.s(car, k) }
+    val m = { k: String -> Facts.s(r.model, k) }
+    val tr = { v: String -> Ru.tr(c, v) }
+
+    Text(Facts.title(c, r), color = Pal.Text, fontSize = 24.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth())
+    if (s("ramat_gimur").isNotEmpty())
+        Text("Комплектация: ${tr(s("ramat_gimur"))}", color = Pal.Muted, fontSize = 15.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+
+    // Цена
+    if (car != null) Card {
+        SectionTitle("💰 Цена")
+        when {
+            price != null -> {
+                Text("≈ ${price.mid.sp()} ₪", color = Pal.Accent, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                Text("вилка ${price.low.sp()} – ${price.high.sp()} ₪", color = Pal.Text, fontSize = 15.sp)
+                if (price.note.isNotBlank()) Text(price.note, color = Pal.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+                if (price.sources.isNotEmpty()) Text("Смотрел: " + price.sources.joinToString(", "), color = Pal.Muted, fontSize = 12.sp)
+                Text("Оценка ИИ, ориентир — проверь в мехироне.", color = Pal.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+            }
+            busy -> Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp); Spacer(Modifier.width(10.dp))
+                Text("Claude оценивает цену по рынку (до минуты)…", color = Pal.Text, fontSize = 14.sp)
+            }
+            priceErr != null -> Text("Не получилось: $priceErr", color = Pal.Bad, fontSize = 14.sp)
+            Store.apiKey(c).isEmpty() -> Text("Вставь ключ Claude API в настройках, чтобы получить оценку.", color = Pal.Muted, fontSize = 14.sp)
+        }
+        Facts.newPrice(r)?.let { (lo, hi) ->
+            val imp = r.prices.firstOrNull()?.optString("shem_yevuan")?.let { tr(it) } ?: ""
+            Row2("Цена новой (${s("shnat_yitzur")})", if (lo == hi) "${lo.sp()} ₪" else "${lo.sp()} – ${hi.sp()} ₪")
+            Row2("Импортёр", imp)
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!busy && Store.apiKey(c).isNotEmpty())
+                OutlinedButton(onClick = onPrice) { Text(if (price == null) "Оценить" else "Обновить", color = Pal.Text) }
+            Button(onClick = {
+                copy(c, listOf(Facts.make(c, r), s("kinuy_mishari"), s("shnat_yitzur"), s("ramat_gimur")).filter { it.isNotEmpty() }.joinToString(" "))
+                openUrl(c, "https://www.yad2.co.il/price-list")
+            }) { Text("Мехирон Yad2") }
+        }
+        Text("Кнопка копирует модель и открывает мехирон — вставь в поиск.", color = Pal.Muted, fontSize = 12.sp)
+    }
+
+    // Флаги
+    Card {
+        SectionTitle("⚠️ На что обратить внимание")
+        Facts.flags(c, r).forEach { f ->
+            val (icon, color) = when (f.level) { 2 -> "⛔" to Pal.Bad; 1 -> "⚠️" to Pal.Warn; else -> "ℹ️" to Pal.Muted }
+            Row(Modifier.padding(vertical = 3.dp)) {
+                Text(icon, fontSize = 14.sp); Spacer(Modifier.width(8.dp))
+                Text(f.text, color = if (f.level == 0) Pal.Text else color, fontSize = 14.sp)
+            }
+        }
+    }
+    if (car == null) return
+
+    // Основное
+    Card {
+        SectionTitle("🚗 Машина")
+        Row2("Марка", Facts.make(c, r))
+        Row2("Страна сборки", Facts.country(c, r))
+        Row2("Модель", listOf(s("kinuy_mishari"), s("degem_nm")).filter { it.isNotEmpty() }.distinct().joinToString(" · "))
+        Row2("Комплектация", tr(s("ramat_gimur")))
+        Row2("Год выпуска", s("shnat_yitzur"))
+        Row2("На дороге с", dmy(Facts.s(r.history, "rishum_rishon_dt")).ifEmpty { s("moed_aliya_lakvish") })
+        Row2("Цвет", tr(s("tzeva_rechev")))
+        Row2("Кузов", tr(m("merkav")))
+        Row2("Владение сейчас", tr(s("baalut")))
+        Row2("VIN", s("misgeret").ifEmpty { s("shilda") })
+    }
+
+    // Пробег и тест
+    Card {
+        SectionTitle("🛠 Пробег и тест")
+        Row2("Пробег на последнем тесте", Facts.km(r)?.let { "${it.sp()} км" } ?: "нет данных")
+        Facts.km(r)?.let { km -> Facts.yearsOnRoad(r)?.takeIf { it > 0.5 }?.let { y -> Row2("В среднем за год", "${(km / y).toInt().sp()} км") } }
+        Row2("Последний тест", dmy(s("mivchan_acharon_dt")))
+        Row2("Лицензия (רישיון) до", dmy(s("tokef_dt")))
+        Row2("Шины", listOf(s("zmig_kidmi"), s("zmig_ahori")).filter { it.isNotEmpty() }.distinct().joinToString(" / "))
+        Row2("Фаркоп", tr(Facts.s(r.extra, "grira_nm")))
+    }
+
+    // Двигатель и оснащение
+    if (r.model != null || s("sug_delek_nm").isNotEmpty()) Card {
+        SectionTitle("⚙️ Двигатель и оснащение")
+        Row2("Топливо", tr(s("sug_delek_nm").ifEmpty { m("delek_nm") }))
+        Row2("Объём", m("nefah_manoa").ifEmpty { s("nefach_manoa") }.let { if (it.isNotEmpty() && it != "0") "$it см³" else "" })
+        Row2("Мощность", m("koah_sus").let { if (it.isNotEmpty() && it != "0") "$it л.с." else "" })
+        Row2("Двигатель", s("degem_manoa"))
+        Row2("Коробка", when (r.model?.optInt("automatic_ind", -1)) { 1 -> "автомат"; 0 -> "механика"; else -> "" })
+        Row2("Привод", tr(m("hanaa_nm")).takeIf { it != "неизвестно" } ?: "")
+        Row2("Двери / места", listOf(m("mispar_dlatot"), m("mispar_moshavim")).filter { it.isNotEmpty() && it != "0" }.joinToString(" / "))
+        Row2("Подушек безопасности", m("mispar_kariot_avir").takeIf { it != "0" } ?: "")
+        Row2("Уровень безопасности", r.model?.optInt("ramat_eivzur_betihuty", -1)?.takeIf { it >= 0 }?.let { "$it из 8" }
+            ?: car.optInt("ramat_eivzur_betihuty", -1).takeIf { it > 0 }?.let { "$it из 8" } ?: "")
+        Row2("Группа загрязнения", (r.model?.optInt("kvutzat_zihum") ?: car.optInt("kvutzat_zihum")).takeIf { it > 0 }?.let { "$it из 15" } ?: "")
+        val extras = buildList {
+            val j = r.model
+            if (j != null) {
+                if (j.optInt("mazgan_ind") == 1) add("кондиционер")
+                if (j.optInt("halon_bagg_ind") == 1) add("люк")
+                if (j.optInt("matzlemat_reverse_ind") == 1) add("камера заднего вида")
+                if (j.optInt("bakarat_shyut_adaptivit_ind") == 1) add("адаптивный круиз")
+                if (j.optInt("bakarat_stiya_menativ_ind") == 1) add("удержание в полосе")
+                if (j.optInt("nitur_merhak_milfanim_ind") == 1) add("контроль дистанции")
+                if (j.optInt("zihuy_beshetah_nistar_ind") == 1) add("слепые зоны")
+                if (j.optInt("galgaley_sagsoget_kala_ind") == 1) add("литые диски")
+            }
+        }
+        if (extras.isNotEmpty()) Row2("Оснащение", extras.joinToString(", "))
+    }
+
+    // Владельцы
+    Card {
+        SectionTitle("👥 История владельцев")
+        if (r.owners.isEmpty()) Text("Нет данных (база есть только для частных машин с 2017 года)", color = Pal.Muted, fontSize = 14.sp)
+        else {
+            Text("Рук: ${r.owners.size}", color = Pal.Text, fontWeight = FontWeight.SemiBold)
+            Facts.ownerPeriods(r).forEachIndexed { i, (date, type) ->
+                Row2("${i + 1}. с $date", tr(type))
+            }
+        }
+    }
+
+    // Отзывные кампании
+    if (r.recalls.isNotEmpty()) Card {
+        SectionTitle("🔧 Не выполненные отзывные кампании")
+        r.recalls.forEach { rc ->
+            Text("• ${tr(rc.optString("SUG_TAKALA"))} (${dmy(rc.optString("TAARICH_PTICHA"))})", color = Pal.Text, fontSize = 14.sp)
+            Text(rc.optString("TEUR_TAKALA"), color = Pal.Muted, fontSize = 13.sp, modifier = Modifier.padding(start = 12.dp, bottom = 6.dp))
+        }
+        Text("Бесплатно чинится у импортёра. Описание на иврите.", color = Pal.Muted, fontSize = 12.sp)
+    }
+
+    Text("Источник: открытые базы Минтранса (data.gov.il). Данных о владельце там нет.", color = Pal.Muted, fontSize = 12.sp,
+        textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+}
+
+// ---------- настройки ----------
+
+@Composable
+fun SettingsScreen(onBack: () -> Unit) {
+    val c = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var key by remember { mutableStateOf(Store.apiKey(c)) }
+    var keyStatus by remember { mutableStateOf("") }
+    var auto by remember { mutableStateOf(Store.autoPrice(c)) }
+
+    Column(Modifier.fillMaxSize()) {
+        Header("Настройки", onBack)
+        Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Card {
+                SectionTitle("Ключ Claude API")
+                Text("Нужен для оценки цены и перевода. Тот же ключ, что в переводчике WhatsApp (sk-ant-…).", color = Pal.Muted, fontSize = 13.sp)
+                OutlinedTextField(key, { key = it }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    visualTransformation = PasswordVisualTransformation(), placeholder = { Text("sk-ant-…") })
+                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button(onClick = {
+                        Store.setApiKey(c, key); keyStatus = "Проверяю…"
+                        scope.launch {
+                            keyStatus = try { withContext(Dispatchers.IO) { Ai.check(c) }; "✅ Ключ работает" } catch (e: Exception) { "❌ ${e.message}" }
+                        }
+                    }) { Text("Сохранить и проверить") }
+                }
+                if (keyStatus.isNotEmpty()) Text(keyStatus, color = Pal.Text, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
+            }
+            Card {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Оценивать цену сразу", color = Pal.Text)
+                        Text("Иначе — по кнопке «Оценить». Один запрос стоит несколько центов.", color = Pal.Muted, fontSize = 13.sp)
+                    }
+                    Switch(auto, { auto = it; Store.setAutoPrice(c, it) })
+                }
+            }
+            Card {
+                SectionTitle("Версия ${Updater.currentName(c)}")
+                val st = Updater.state.value
+                Text(when (st) {
+                    is Updater.State.Checking -> "Проверяю обновления…"
+                    is Updater.State.UpToDate -> "Последняя версия ✅"
+                    is Updater.State.Available -> "Доступна: ${st.info.name}"
+                    is Updater.State.Downloading -> "Скачиваю… ${st.percent}%"
+                    is Updater.State.Installing -> "Устанавливаю…"
+                    is Updater.State.Error -> "Ошибка: ${st.msg}"
+                    else -> ""
+                }, color = Pal.Muted, fontSize = 14.sp)
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { Updater.check(c) }) { Text("Проверить", color = Pal.Text) }
+                    if (st is Updater.State.Available) Button(onClick = { Updater.install(c, st.info) }) { Text("Обновить") }
+                }
+            }
+        }
+    }
+}
