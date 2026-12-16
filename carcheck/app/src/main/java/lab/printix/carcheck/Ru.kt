@@ -147,6 +147,16 @@ object Facts {
 
     fun km(r: Gov.Report): Int? = r.history?.optInt("kilometer_test_aharon")?.takeIf { it > 0 } ?: KmStore.get(r.plate)?.km
 
+    /** Машина ещё не проходила техосмотр: «последний тест» в базе = дата регистрации, пробег 0. */
+    fun noTestYet(r: Gov.Report): Boolean {
+        if ((r.history?.optInt("kilometer_test_aharon") ?: 0) > 0) return false
+        val test = s(r.car, "mivchan_acharon_dt").take(10)
+        val reg = s(r.history, "rishum_rishon_dt").take(10)
+        if (test.isNotEmpty() && test == reg) return true
+        val road = s(r.car, "moed_aliya_lakvish") // «2025-3»
+        return test.length >= 7 && road.isNotEmpty() && test.take(7) == road.split('-').let { if (it.size == 2) "%s-%02d".format(it[0], it[1].toIntOrNull() ?: 0) else road }
+    }
+
     /** Откуда пробег: «тест Минтранса» или запасной источник. */
     fun kmSource(r: Gov.Report): String? = when {
         (r.history?.optInt("kilometer_test_aharon") ?: 0) > 0 -> "тест Минтранса"

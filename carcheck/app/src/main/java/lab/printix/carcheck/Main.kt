@@ -562,11 +562,12 @@ fun CarDetails(r: Gov.Report, price: Ai.Price?, busy: Boolean, priceErr: String?
         // Пробег и тест
         Card {
             KmStore.version.intValue
-            Row2("Пробег", Facts.km(r)?.let { "${it.sp()} км" } ?: "нет данных")
+            val fresh = Facts.noTestYet(r)
+            Row2("Пробег", Facts.km(r)?.let { "${it.sp()} км" } ?: if (fresh) "техосмотра ещё не было" else "нет данных")
             Facts.kmSource(r)?.let { Text("источник: $it", color = Pal.Muted, fontSize = 12.sp) }
-            if ((r.history?.optInt("kilometer_test_aharon") ?: 0) <= 0) KmInput(r.plate)
+            if ((r.history?.optInt("kilometer_test_aharon") ?: 0) <= 0) KmInput(r.plate, fresh)
             Facts.km(r)?.let { km -> Facts.yearsOnRoad(r)?.takeIf { it > 0.5 }?.let { y -> Row2("В среднем за год", "${(km / y).toInt().sp()} км") } }
-            Row2("Последний тест", dmy(s("mivchan_acharon_dt")))
+            Row2("Последний тест", if (fresh) "ещё не было (регистрация ${dmy(s("mivchan_acharon_dt"))})" else dmy(s("mivchan_acharon_dt")))
             Row2("Лицензия (רישיון) до", dmy(s("tokef_dt")))
             Fees.of(r)?.let { f ->
                 Row2("Лицензия в год (אגרה)", "${f.annual.sp()} ₪ + радио ${Fees.RADIO} ₪ = ${f.total.sp()} ₪")
@@ -845,7 +846,7 @@ fun Section(icon: String, title: String, badge: String = "", badgeColor: Color =
 
 /** Пробега нет в базе Минтранса — фото одометра или ввод вручную. */
 @Composable
-fun KmInput(plate: String) {
+fun KmInput(plate: String, fresh: Boolean = false) {
     val c = LocalContext.current
     val scope = rememberCoroutineScope()
     var manual by remember { mutableStateOf("") }
@@ -861,7 +862,8 @@ fun KmInput(plate: String) {
         }
     }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> pending?.let { if (ok) read(it) } }
-    Text("В открытой базе Минтранса пробег есть только у машин, вышедших на дорогу с 2017 года.",
+    Text(if (fresh) "Машина новая и ещё не проходила техосмотр — пробег в базу Минтранса попадёт только после первого теста. Спроси продавца или сфоткай одометр."
+         else "В открытой базе Минтранса пробег есть только у машин, вышедших на дорогу с 2017 года.",
         color = Pal.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
         OutlinedButton(onClick = { val u = newPhotoUri(c); pending = u; camera.launch(u) }, enabled = !busy && Store.apiKey(c).isNotEmpty()) {
