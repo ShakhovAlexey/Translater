@@ -38,6 +38,7 @@ object Negotiate {
             appendLine("Продавец просит: ${if (asking > 0) "${asking.sp()} ₪" else "неизвестно"}")
             appendLine("Мехирон Леви Ицхака: ${Levi.get(c, r.plate)?.let { "${it.price.sp()} ₪ (${it.note})" } ?: "нет"} — если есть, это главный ориентир для торга в Израиле")
             appendLine("Оценка рынка: ${est?.takeIf { it.priceMid > 0 }?.let { "${it.priceLow.sp()}–${it.priceHigh.sp()} ₪, середина ${it.priceMid.sp()}" } ?: "нет"}")
+            appendLine("Отчёт страховых о ДТП: ${Accidents.get(c, r.plate)?.let { a -> (if (a.totalLoss) "ПОЛНАЯ ГИБЕЛЬ; " else "") + Accidents.serious(a).joinToString("; ") { "${it.date} ${it.type} ${it.amount} ₪" }.ifEmpty { "аварий нет" } } ?: "не запрашивали"}")
             appendLine("Флаги из баз: ${flags.joinToString("; ").ifEmpty { "нет" }}")
             appendLine("Расхождения с объявлением: ${mism.joinToString("; ").ifEmpty { "нет / не проверяли" }}")
             appendLine("Типичные болячки модели: ${issues?.issues?.filter { it.severity >= 1 }?.joinToString("; ") { it.title }?.ifEmpty { null } ?: "не загружены"}")
@@ -104,6 +105,7 @@ object Compare {
             appendLine("Расходы в месяц: ${cost?.total?.sp() ?: "?"} ₪")
             appendLine("Флаги: ${Facts.flags(c, r).filter { it.level > 0 }.joinToString("; ") { it.text }.ifEmpty { "нет" }}")
             appendLine("Расхождения с объявлением: ${SavedListing.mismatches(c, r.plate).filter { it.level > 0 }.joinToString("; ") { it.text }.ifEmpty { "нет/не проверяли" }}")
+            appendLine("ДТП (отчёт страховых): ${Accidents.get(c, r.plate)?.let { a -> (if (a.totalLoss) "полная гибель; " else "") + "аварий ${Accidents.serious(a).size}, сумма ${Accidents.serious(a).sumOf { it.amount }} ₪" } ?: "не запрашивали"}")
             appendLine("Болячки: ${iss?.summary ?: "не загружены"}")
         }
     }

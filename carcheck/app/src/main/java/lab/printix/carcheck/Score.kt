@@ -17,6 +17,16 @@ object Scoring {
         SavedListing.mismatches(c, r.plate).filter { it.level > 0 }.forEach { mm ->
             if (cons.none { it == short(mm.text) }) { v -= if (mm.level == 2) 20 else 8; cons += short(mm.text) }
         }
+        Accidents.get(c, r.plate)?.let { acc ->
+            val ser = Accidents.serious(acc)
+            if (acc.totalLoss) { v -= 40; cons += "Полная гибель (אובדן גמור) в отчёте страховых" }
+            else if (ser.isEmpty()) pros += "Нет страховых выплат за аварии"
+            else {
+                val sum = ser.sumOf { it.amount }
+                v -= if (sum > 30000) 25 else if (sum > 10000) 15 else 8
+                cons += "Аварий в отчёте страховых: ${ser.size}" + if (sum > 0) " (${sum.sp()} ₪)" else ""
+            }
+        }
         val hands = r.owners.size
         if (hands == 1) pros += "Одна рука"
         if (Facts.noTestYet(r)) pros += "Почти новая, ещё без техосмотра"
@@ -41,7 +51,9 @@ object Scoring {
             if (keys.count { m.optInt(it) == 1 } >= 4) pros += "Богатое оснащение"
         }
         // красный флаг (просрочка, снята с учёта, скрученный пробег, скрытый лизинг) — не выше «Много вопросов»
-        val hasRed = Facts.flags(c, r).any { it.level == 2 } || SavedListing.mismatches(c, r.plate).any { it.level == 2 }
+        val acc = Accidents.get(c, r.plate)
+        val hasRed = Facts.flags(c, r).any { it.level == 2 } || SavedListing.mismatches(c, r.plate).any { it.level == 2 } ||
+            acc?.totalLoss == true || (acc?.let { a -> Accidents.serious(a).sumOf { it.amount } } ?: 0) > 30000
         v = v.coerceIn(0, if (hasRed) 59 else 100)
         val (verdict, color) = when {
             v >= 80 -> "Хороший вариант" to Pal.Ok
