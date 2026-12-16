@@ -92,7 +92,8 @@ class LeviService : AccessibilityService() {
                             edit.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                             edit.performAction(AccessibilityNodeInfo.ACTION_PASTE)
                         }
-                        val btn = findButton(root, SEARCH, exclude = edit)
+                        val btn = findButton(root, listOf("אתר מספר רכב"), exclude = edit)
+                            ?: findButton(root, SEARCH, exclude = edit)
                         when {
                             btn != null -> click(btn)
                             Build.VERSION.SDK_INT >= 30 -> edit.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
@@ -103,15 +104,32 @@ class LeviService : AccessibilityService() {
                     return
                 }
                 // поля нет: закрыть рекламу или перейти к «поиску по номеру»
-                if (job.clicks < 4) {
-                    (findButton(root, CLOSE) ?: findButton(root, BY_PLATE))?.let { click(it); job.clicks++ }
+                // приложение открылось на старой странице машины — назад к поиску
+                if (job.clicks < 8) {
+                    (findButton(root, CLOSE) ?: findButton(root, BY_PLATE) ?: findButton(root, listOf("חזרה")))?.let { click(it); job.clicks++ }
                 }
             }
             1 -> {
                 val all = texts.joinToString("\n")
                 val hasPrice = PRICE.containsMatchIn(all) && (all.contains("₪") || all.contains("מחיר") || all.contains("ש\"ח"))
+                // страница машины: цена в поле с id «price» — читаем сами, без ИИ
+                val priceNode = nodes.firstOrNull { (it.viewIdResourceName ?: "").substringAfter(":id/") == "price" && PRICE.containsMatchIn(it.text ?: "") }
+                if (priceNode != null && System.currentTimeMillis() - job.typedAt > 1000) {
+                    val price = priceNode.text.toString().filter(Char::isDigit).toLongOrNull() ?: 0
+                    if (price > 1000) {
+                        val tx = nodes.mapNotNull { it.text?.toString() }
+                        val sub = tx.indexOf("תת דגם").takeIf { it >= 0 }?.let { tx.getOrNull(it + 1) } ?: ""
+                        val year = tx.firstOrNull { Regex("""^(19|20)\d{2}$""").matches(it.trim()) } ?: ""
+                        val road = tx.firstOrNull { it.contains("עליה לכביש") } ?: ""
+                        val note = listOf("базовая цена мехирона, без учёта пробега и рук", sub, year, road).filter { it.isNotBlank() }.joinToString(" · ")
+                        job.stage = 2
+                        Levi.save(this, job.plate, price, 0, note)
+                        finish(job, price, null)
+                        return
+                    }
+                }
                 if (!hasPrice) {
-                    if (job.clicks < 6) findButton(root, CLOSE)?.let { click(it); job.clicks++ }
+                    if (job.clicks < 12) findButton(root, CLOSE)?.let { click(it); job.clicks++ }
                     return
                 }
                 if (System.currentTimeMillis() - job.typedAt < 1500) return
@@ -163,7 +181,7 @@ class LeviService : AccessibilityService() {
         return all.firstOrNull { n ->
             n != exclude && !n.isEditable &&
                 listOfNotNull(n.text?.toString(), n.contentDescription?.toString(), n.viewIdResourceName).joinToString(" ").lowercase()
-                    .let { t -> t.length < 40 && words.any { w -> if (w.length <= 2) t.trim() == w else t.contains(w) } }
+                    .let { t -> t.length < 40 && NEVER.none { t.contains(it) } && words.any { w -> if (w.length <= 2) t.trim() == w else t.contains(w) } }
         }
     }
 
@@ -190,9 +208,10 @@ class LeviService : AccessibilityService() {
 
     companion object {
         val PLATE_WORDS = listOf("רישוי", "מספר", "לוחית", "plate", "license", "licence", "car_number", "carnumber", "number")
-        val SEARCH = listOf("חפש", "חיפוש", "בדוק", "בדיקה", "הצג", "קבל", "מצא", "המשך", "search", "submit", "find")
-        val CLOSE = listOf("סגור", "דלג", "close", "skip", "dismiss", "לא תודה", "x", "✕", "×")
-        val BY_PLATE = listOf("לפי מספר", "מספר רישוי", "לוחית", "חיפוש לפי", "by plate")
+        val SEARCH = listOf("אתר", "חפש", "בדוק", "הצג מחיר", "search", "submit")
+        val NEVER = listOf("אחרונים", "recent", "פרטי רכב", "cardna", "מימון", "ליסינג", "פרסומ", "advert")
+        val CLOSE = listOf("לא עכשיו", "סגור", "דלג", "close", "skip", "dismiss", "לא תודה", "x", "✕", "×")
+        val BY_PLATE = listOf("חיפוש לפי מספר רישוי", "לפי מספר רישוי", "by plate")
         val PRICE = Regex("""\d{1,3}[,.]\d{3}""")
 
         fun enabled(c: Context): Boolean {
