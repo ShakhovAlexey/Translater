@@ -77,11 +77,13 @@ sealed class Screen {
     object Home : Screen()
     data class Photo(val uri: Uri) : Screen()
     data class Result(val plate: String) : Screen()
+    data class Listing(val images: List<Uri>, val text: String) : Screen()
+    data class Shared(val uris: List<Uri>) : Screen()
     object Settings : Screen()
 }
 
 class MainActivity : ComponentActivity() {
-    private val shared = mutableStateOf<Uri?>(null)
+    private val shared = mutableStateOf<Screen?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -93,23 +95,39 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handle(intent) }
 
     private fun handle(i: Intent?) {
-        if (i?.action != Intent.ACTION_SEND) return
-        val uri = if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-            else @Suppress("DEPRECATION") i.getParcelableExtra(Intent.EXTRA_STREAM)
-        if (uri != null) shared.value = uri
+        when (i?.action) {
+            Intent.ACTION_SEND -> {
+                val uri = if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                    else @Suppress("DEPRECATION") i.getParcelableExtra(Intent.EXTRA_STREAM)
+                val text = i.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+                shared.value = when {
+                    uri != null -> Screen.Shared(listOf(uri))
+                    text.isNotBlank() -> Screen.Listing(emptyList(), text)  // ссылка/текст из Yad2 → проверка объявления
+                    else -> null
+                }
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                val list = if (Build.VERSION.SDK_INT >= 33) i.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                    else @Suppress("DEPRECATION") i.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+                if (!list.isNullOrEmpty()) shared.value = Screen.Listing(list.take(5), "")
+            }
+        }
     }
 }
 
 @Composable
-fun App(shared: MutableState<Uri?>) {
+fun App(shared: MutableState<Screen?>) {
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
-    LaunchedEffect(shared.value) { shared.value?.let { screen = Screen.Photo(it); shared.value = null } }
+    LaunchedEffect(shared.value) { shared.value?.let { screen = it; shared.value = null } }
     if (screen != Screen.Home) BackHandler { screen = Screen.Home }
     Surface(Modifier.fillMaxSize(), color = Pal.Bg) {
         Box(Modifier.systemBarsPadding()) {
             when (val s = screen) {
                 Screen.Home -> HomeScreen(onPhoto = { screen = Screen.Photo(it) }, onPlate = { screen = Screen.Result(it) },
-                    onSettings = { screen = Screen.Settings })
+                    onSettings = { screen = Screen.Settings }, onListing = { screen = Screen.Listing(emptyList(), "") })
+                is Screen.Listing -> ListingScreen(s.images, s.text, onOpenCar = { screen = Screen.Result(it) }, onBack = { screen = Screen.Home })
+                is Screen.Shared -> SharedChoice(s.uris, onPlate = { screen = Screen.Photo(s.uris[0]) },
+                    onListing = { screen = Screen.Listing(s.uris, "") }, onBack = { screen = Screen.Home })
                 is Screen.Photo -> PhotoScreen(s.uri, onPlate = { screen = Screen.Result(it) }, onBack = { screen = Screen.Home })
                 is Screen.Result -> ResultScreen(s.plate, onBack = { screen = Screen.Home })
                 Screen.Settings -> SettingsScreen(onBack = { screen = Screen.Home })
@@ -183,7 +201,7 @@ fun copy(c: Context, text: String) {
 // ---------- главный экран ----------
 
 @Composable
-fun HomeScreen(onPhoto: (Uri) -> Unit, onPlate: (String) -> Unit, onSettings: () -> Unit) {
+fun HomeScreen(onPhoto: (Uri) -> Unit, onPlate: (String) -> Unit, onSettings: () -> Unit, onListing: () -> Unit) {
     val c = LocalContext.current
     var pending by remember { mutableStateOf<Uri?>(null) }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> pending?.let { if (ok) onPhoto(it) } }
@@ -211,6 +229,11 @@ fun HomeScreen(onPhoto: (Uri) -> Unit, onPlate: (String) -> Unit, onSettings: ()
                 OutlinedButton(onClick = { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                     modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(18.dp)) {
                     Text("🖼  Выбрать фото из галереи", fontSize = 16.sp, color = Pal.Text)
+                }
+            }
+            item {
+                OutlinedButton(onClick = onListing, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(18.dp)) {
+                    Text("🔎  Проверить объявление (Yad2 и др.)", fontSize = 16.sp, color = Pal.Text)
                 }
             }
             item {
@@ -375,6 +398,11 @@ fun ResultScreen(plate: String, onBack: () -> Unit) {
                 return@Column
             }
             key(trTick) { CarDetails(r, price, priceBusy, priceErr, onPrice = { loadPrice(r) }) }
+            if (r.car != null) {
+                IssuesCard(r)
+                CostCard(r, price?.mid ?: 0)
+                LoanCard(price?.mid ?: 0)
+            }
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -561,6 +589,23 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
             Card {
+                SectionTitle("Для расчёта стоимости")
+                var km by remember { mutableStateOf(Store.kmPerYear(c).toString()) }
+                var age by remember { mutableStateOf(Store.driverAge(c).toString()) }
+                var exp by remember { mutableStateOf(Store.experience(c).toString()) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(km, { km = it.filter(Char::isDigit).take(6); km.toIntOrNull()?.let { v -> Store.setKmPerYear(c, v) } },
+                        label = { Text("Км в год", fontSize = 12.sp) }, singleLine = true, modifier = Modifier.weight(1.2f),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                    OutlinedTextField(age, { age = it.filter(Char::isDigit).take(2); age.toIntOrNull()?.let { v -> Store.setDriverAge(c, v) } },
+                        label = { Text("Возраст", fontSize = 12.sp) }, singleLine = true, modifier = Modifier.weight(1f),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                    OutlinedTextField(exp, { exp = it.filter(Char::isDigit).take(2); exp.toIntOrNull()?.let { v -> Store.setExperience(c, v) } },
+                        label = { Text("Стаж", fontSize = 12.sp) }, singleLine = true, modifier = Modifier.weight(1f),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                }
+            }
+            Card {
                 SectionTitle("Версия ${Updater.currentName(c)}")
                 val st = Updater.state.value
                 Text(when (st) {
@@ -576,6 +621,23 @@ fun SettingsScreen(onBack: () -> Unit) {
                     OutlinedButton(onClick = { Updater.check(c) }) { Text("Проверить", color = Pal.Text) }
                     if (st is Updater.State.Available) Button(onClick = { Updater.install(c, st.info) }) { Text("Обновить") }
                 }
+            }
+        }
+    }
+}
+
+// ---------- поделились картинкой: номер или объявление? ----------
+
+@Composable
+fun SharedChoice(uris: List<Uri>, onPlate: () -> Unit, onListing: () -> Unit, onBack: () -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        Header("Что на картинке?", onBack)
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onClick = onPlate, modifier = Modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(18.dp)) {
+                Text("📷  Номер машины", fontSize = 18.sp)
+            }
+            OutlinedButton(onClick = onListing, modifier = Modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(18.dp)) {
+                Text("🔎  Скриншот объявления", fontSize = 18.sp, color = Pal.Text)
             }
         }
     }

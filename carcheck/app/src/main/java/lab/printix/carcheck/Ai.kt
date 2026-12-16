@@ -19,8 +19,8 @@ class AiException(msg: String) : Exception(msg)
  * перевод слов и чтение номера с фото — Haiku (простые задачи).
  */
 object Ai {
-    private const val FAST = "claude-haiku-5-5"
-    private const val SMART = "claude-opus-5-5"
+    const val FAST = "claude-haiku-5-5"
+    const val SMART = "claude-opus-5-5"
 
     class Price(val low: Long, val high: Long, val mid: Long, val note: String, val sources: List<String>)
 
@@ -85,6 +85,32 @@ object Ai {
         return raw.lines().map { Plate.clean(it) }.filter { it.length == 7 || it.length == 8 }.distinct()
     }
 
+    /** Вытаскивает JSON-объект из ответа модели (берёт от первой «{» после маркера до последней «}»). */
+    fun json(raw: String, marker: String = "{"): JSONObject {
+        val start = raw.lastIndexOf(marker).takeIf { it >= 0 && marker != "{" } ?: raw.indexOf('{')
+        val end = raw.lastIndexOf('}')
+        if (start < 0 || end <= start) throw AiException("ИИ ответил не по формату, попробуй ещё раз")
+        return try { JSONObject(raw.substring(start, end + 1)) } catch (e: Exception) { throw AiException("ИИ ответил не по формату, попробуй ещё раз") }
+    }
+
+    fun text(t: String) = JSONObject().put("type", "text").put("text", t)
+
+    fun image(c: Context, uri: Uri, maxSide: Int = 1568): JSONObject {
+        val bmp = decodeScaled(c, uri, maxSide) ?: throw AiException("не удалось открыть картинку")
+        val out = ByteArrayOutputStream(); bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
+        return JSONObject().put("type", "image").put("source", JSONObject().put("type", "base64")
+            .put("media_type", "image/jpeg").put("data", Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)))
+    }
+
+    /** Opus с веб-поиском; если поиск в аккаунте выключен — без него. */
+    fun smartWithSearch(c: Context, system: String, content: JSONArray, maxTokens: Int): String = try {
+        call(c, SMART, system, content, maxTokens, webSearch = true)
+    } catch (e: AiException) {
+        if (e.message?.startsWith("ошибка 400") == true || e.message?.contains("search", true) == true || e.message?.contains("tool") == true)
+            call(c, SMART, system, content, maxTokens / 2, webSearch = false)
+        else throw e
+    }
+
     fun check(c: Context) {
         call(c, FAST, "Ответь одним словом.", JSONArray().put(JSONObject().put("type", "text").put("text", "ping")), 5)
     }
@@ -101,7 +127,7 @@ object Ai {
         return if (big <= maxSide) bmp else Bitmap.createScaledBitmap(bmp, bmp.width * maxSide / big, bmp.height * maxSide / big, true)
     }
 
-    private fun call(c: Context, model: String, system: String, content: JSONArray, maxTokens: Int, webSearch: Boolean = false): String {
+    fun call(c: Context, model: String, system: String, content: JSONArray, maxTokens: Int, webSearch: Boolean = false): String {
         val key = Store.apiKey(c)
         if (key.isEmpty()) throw AiException("нет ключа API — вставь его в «Настройках»")
         val body = JSONObject().put("model", model).put("max_tokens", maxTokens).put("system", system)

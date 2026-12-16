@@ -13,6 +13,25 @@ object Store {
     fun autoPrice(c: Context) = sp(c).getBoolean("auto_price", true)
     fun setAutoPrice(c: Context, v: Boolean) = sp(c).edit().putBoolean("auto_price", v).apply()
 
+    // для расчёта стоимости владения
+    fun kmPerYear(c: Context) = sp(c).getInt("km_year", 15000)
+    fun setKmPerYear(c: Context, v: Int) = sp(c).edit().putInt("km_year", v).apply()
+    fun driverAge(c: Context) = sp(c).getInt("age", 41)
+    fun setDriverAge(c: Context, v: Int) = sp(c).edit().putInt("age", v).apply()
+    fun experience(c: Context) = sp(c).getInt("exp", 15)
+    fun setExperience(c: Context, v: Int) = sp(c).edit().putInt("exp", v).apply()
+
+    // кэш ответов ИИ (JSON-строки): болячки — по модели, стоимость — по номеру
+    private fun cache(c: Context) = c.getSharedPreferences("ai_cache", Context.MODE_PRIVATE)
+    fun cached(c: Context, key: String): String? = cache(c).getString(key, null)
+    fun putCached(c: Context, key: String, json: String) = cache(c).edit().putString(key, json).apply()
+
+    // галочки чек-листа осмотра — по номеру
+    fun checks(c: Context, plate: String): Set<String> = cache(c).getStringSet("chk_$plate", emptySet())!!.toSet()
+    fun toggleCheck(c: Context, plate: String, item: String) {
+        val cur = checks(c, plate); cache(c).edit().putStringSet("chk_$plate", if (item in cur) cur - item else cur + item).apply()
+    }
+
     class Item(val plate: String, val title: String, val time: Long, val priceMid: Long, val priceLow: Long, val priceHigh: Long, val note: String)
 
     fun history(c: Context): List<Item> {
