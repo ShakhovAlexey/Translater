@@ -139,7 +139,7 @@ fun LeviAutoButton(plate: String) {
     }
     if (status.isNotBlank()) Text(status, color = if (status.startsWith("Не получилось")) Pal.Bad else Pal.Muted, fontSize = 13.sp,
         modifier = Modifier.padding(top = 6.dp))
-    if (status.startsWith("Не получилось")) {
+    if (status.isNotBlank()) {
         val dump = java.io.File(c.filesDir, "levi_dump.txt")
         if (dump.exists()) TextButton(onClick = {
             val i = Intent(Intent.ACTION_SEND).setType("text/plain")

@@ -22,6 +22,35 @@ import java.io.File
  */
 class LeviService : AccessibilityService() {
     private val h = Handler(Looper.getMainLooper())
+    private var cover: android.view.View? = null
+
+    /** Заставка поверх приложения Леви Ицхака: оно работает под ней, человек видит только «Узнаю цену…». */
+    private fun showCover(plate: String) {
+        if (cover != null) return
+        val wm = getSystemService(WINDOW_SERVICE) as android.view.WindowManager
+        val v = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER
+            setBackgroundColor(0xFF0E1621.toInt())
+            addView(android.widget.ProgressBar(context))
+            addView(android.widget.TextView(context).apply {
+                text = "Узнаю цену в Леви Ицхаке…\n${Plate.pretty(plate)}"
+                setTextColor(0xFFE8EEF4.toInt()); textSize = 18f; gravity = android.view.Gravity.CENTER; setPadding(40, 40, 40, 40)
+            })
+        }
+        val lp = android.view.WindowManager.LayoutParams(
+            android.view.WindowManager.LayoutParams.MATCH_PARENT, android.view.WindowManager.LayoutParams.MATCH_PARENT,
+            android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            android.graphics.PixelFormat.OPAQUE)
+        try { wm.addView(v, lp); cover = v } catch (_: Exception) {}
+    }
+
+    private fun hideCover() {
+        cover?.let { try { (getSystemService(WINDOW_SERVICE) as android.view.WindowManager).removeView(it) } catch (_: Exception) {} }
+        cover = null
+    }
     private var scheduled = false
     private var lastDump = ""
 
@@ -37,6 +66,12 @@ class LeviService : AccessibilityService() {
     private fun step() {
         val job = LeviJob.current ?: return
         if (System.currentTimeMillis() - job.started > 75_000) { finish(job, null, "не дождался цены за 75 секунд"); return }
+        if (!job.needHelp) showCover(job.plate)
+        // застряли без поля номера (вход, опрос, реклама) — убираем заставку, просим помочь
+        if (job.stage == 0 && !job.needHelp && System.currentTimeMillis() - job.started > 15_000) {
+            job.needHelp = true; hideCover()
+            Toast.makeText(this, "Помоги дойти до поиска по номеру — дальше я сам", Toast.LENGTH_LONG).show()
+        }
         val root = windows.mapNotNull { it.root }.firstOrNull { it.packageName?.toString() == job.pkg } ?: rootInActiveWindow ?: return
         if (root.packageName?.toString() != job.pkg) return
         val nodes = mutableListOf<AccessibilityNodeInfo>(); collect(root, nodes)
@@ -51,6 +86,12 @@ class LeviService : AccessibilityService() {
                     edit.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,
                         Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, job.plate) })
                     h.postDelayed({
+                        edit.refresh()
+                        if (edit.text?.toString()?.filter(Char::isDigit) != job.plate) {
+                            // поле не приняло текст напрямую — кликаем и вставляем из буфера (номер уже скопирован)
+                            edit.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                            edit.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+                        }
                         val btn = findButton(root, SEARCH, exclude = edit)
                         when {
                             btn != null -> click(btn)
@@ -89,6 +130,7 @@ class LeviService : AccessibilityService() {
 
     private fun finish(job: LeviJob.Job, price: Long?, err: String?) {
         LeviJob.current = null
+        hideCover()
         LeviJob.status.value = if (price != null) "Леви Ицхак: ${price.sp()} ₪" else "Не получилось: $err"
         Toast.makeText(this, LeviJob.status.value, Toast.LENGTH_LONG).show()
         startActivity(Intent(this, MainActivity::class.java).putExtra("levi_plate", job.plate)
@@ -169,6 +211,7 @@ object LeviJob {
         var typedAt = 0L
         var clicks = 0
         var lastText = ""
+        var needHelp = false
     }
     @Volatile var current: Job? = null
     val status = androidx.compose.runtime.mutableStateOf("")

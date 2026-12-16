@@ -639,6 +639,16 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
             Card {
+                SectionTitle("Автоматизация Леви Ицхака")
+                Text(if (LeviService.enabled(c)) "Включена ✅" else "Выключена — включается в карточке машины", color = Pal.Muted, fontSize = 14.sp)
+                val dump = java.io.File(c.filesDir, "levi_dump.txt")
+                if (dump.exists()) TextButton(onClick = {
+                    val i = Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, "Отчёт автоматизации Леви Ицхака:\n" + dump.readText().takeLast(20_000))
+                    c.startActivity(Intent.createChooser(i, "Отправить отчёт").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }) { Text("Отправить отчёт для Claude", color = Pal.Accent) }
+            }
+            Card {
                 SectionTitle("Версия ${Updater.currentName(c)}")
                 val st = Updater.state.value
                 Text(when (st) {
