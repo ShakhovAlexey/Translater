@@ -145,7 +145,13 @@ object Facts {
             ym to type
         }
 
-    fun km(r: Gov.Report): Int? = r.history?.optInt("kilometer_test_aharon")?.takeIf { it > 0 }
+    fun km(r: Gov.Report): Int? = r.history?.optInt("kilometer_test_aharon")?.takeIf { it > 0 } ?: KmStore.get(r.plate)?.km
+
+    /** Откуда пробег: «тест Минтранса» или запасной источник. */
+    fun kmSource(r: Gov.Report): String? = when {
+        (r.history?.optInt("kilometer_test_aharon") ?: 0) > 0 -> "тест Минтранса"
+        else -> KmStore.get(r.plate)?.src
+    }
 
     fun flags(c: Context, r: Gov.Report): List<Flag> {
         val f = mutableListOf<Flag>()

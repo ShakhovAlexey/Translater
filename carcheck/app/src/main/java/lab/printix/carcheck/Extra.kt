@@ -15,6 +15,7 @@ class Listing(
     val origin: String,   // private / leasing / rental / company / unknown
     val color: String, val price: Long, val gearbox: String, val engine: String, val claims: String,
     val photo: String = "",
+    val kmTest: Int = 0,
 )
 
 class Mismatch(val level: Int, val text: String)
@@ -85,12 +86,13 @@ object ListingCheck {
 Верни ТОЛЬКО JSON:
 {"plate":"цифры или пусто","make":"марка латиницей","model":"модель","year":число или 0,"km":число или 0,"hand":число или 0,
 "origin":"private|leasing|rental|company|unknown","color":"цвет по-русски","price":число в шекелях или 0,"gearbox":"автомат/механика/пусто","engine":"объём или пусто",
+"km_test":пробег на последнем тесте (kmInLastTest в JSON Yad2) или 0,
 "claims":"важные обещания продавца коротко по-русски (например «без аварий, обслуживание у дилера»), или пусто"}""")
         }))
         val j = Ai.json(Ai.call(c, Ai.FAST, "Ты аккуратно извлекаешь данные из автообъявлений. Не выдумывай: чего нет — пусто или 0.", content, 700))
         return Listing(Plate.clean(j.optString("plate")), j.optString("make"), j.optString("model"), j.optInt("year"),
             j.optInt("km"), j.optInt("hand"), j.optString("origin", "unknown"), j.optString("color"), j.optLong("price"),
-            j.optString("gearbox"), j.optString("engine"), j.optString("claims"), page?.photos?.firstOrNull() ?: "")
+            j.optString("gearbox"), j.optString("engine"), j.optString("claims"), page?.photos?.firstOrNull() ?: "", j.optInt("km_test"))
     }
 
     fun compare(c: Context, l: Listing, r: Gov.Report): List<Mismatch> {
@@ -99,7 +101,8 @@ object ListingCheck {
         val s = { k: String -> Facts.s(car, k) }
 
         // пробег
-        val testKm = Facts.km(r)
+        // только «настоящий» пробег на тесте: из базы Минтранса или проверенный Yad2, не со слов продавца
+        val testKm = r.history?.optInt("kilometer_test_aharon")?.takeIf { it > 0 } ?: l.kmTest.takeIf { it > 0 }
         val testDate = s("mivchan_acharon_dt").takeIf { it.length >= 10 }?.let { LocalDate.parse(it.take(10)) }
         if (l.km > 0 && testKm != null) {
             if (l.km < testKm - 500)
