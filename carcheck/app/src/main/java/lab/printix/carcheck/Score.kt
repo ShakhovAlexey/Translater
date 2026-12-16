@@ -37,7 +37,9 @@ object Scoring {
             val keys = listOf("bakarat_shyut_adaptivit_ind", "bakarat_stiya_menativ_ind", "zihuy_beshetah_nistar_ind", "matzlemat_reverse_ind", "halon_bagg_ind")
             if (keys.count { m.optInt(it) == 1 } >= 4) pros += "Богатое оснащение"
         }
-        v = v.coerceIn(0, 100)
+        // красный флаг (просрочка, снята с учёта, скрученный пробег, скрытый лизинг) — не выше «Много вопросов»
+        val hasRed = Facts.flags(c, r).any { it.level == 2 } || SavedListing.mismatches(c, r.plate).any { it.level == 2 }
+        v = v.coerceIn(0, if (hasRed) 59 else 100)
         val (verdict, color) = when {
             v >= 80 -> "Хороший вариант" to Pal.Ok
             v >= 60 -> "Смотреть, но торговаться" to Pal.Warn

@@ -27,14 +27,16 @@ object Photos {
     fun known(c: Context, plate: String): File? {
         own(c, plate).takeIf { it.exists() }?.let { return it }
         ad(c, plate).takeIf { it.exists() }?.let { return it }
-        return Store.cached(c, "ph_$plate")?.let { File(it) }?.takeIf { it.exists() }
+        return Store.cached(c, "ph2_$plate")?.let { File(it) }?.takeIf { it.exists() }
     }
 
     /** Сохранить снимок с номером как фото машины (в фоне, с поворотом по EXIF). */
-    fun saveOwn(c: Context, uri: Uri, plate: String) {
-        Thread {
+    fun saveOwn(c: Context, uri: Uri, plate: String) { Thread { saveOwnNow(c, uri, plate) }.start() }
+
+    /** То же, но сразу (вызывать не в главном потоке). */
+    fun saveOwnNow(c: Context, uri: Uri, plate: String): File? {
             try {
-                val bmp = Ai.decodeScaled(c, uri, 1280) ?: return@Thread
+                val bmp = Ai.decodeScaled(c, uri, 1280) ?: return null
                 val rot = c.contentResolver.openInputStream(uri)?.use {
                     when (ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
                         ExifInterface.ORIENTATION_ROTATE_90 -> 90f; ExifInterface.ORIENTATION_ROTATE_180 -> 180f
@@ -43,8 +45,8 @@ object Photos {
                 } ?: 0f
                 val out = if (rot == 0f) bmp else Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(rot) }, true)
                 own(c, plate).outputStream().use { out.compress(Bitmap.CompressFormat.JPEG, 85, it) }
-            } catch (_: Exception) {}
-        }.start()
+                return own(c, plate)
+            } catch (_: Exception) { return null }
     }
 
     suspend fun get(c: Context, r: Gov.Report): File? = withContext(Dispatchers.IO) {
@@ -61,26 +63,39 @@ object Photos {
             .joinToString(" ") { w -> if (w.length <= 3 && w.any(Char::isDigit)) w else w.lowercase().replaceFirstChar { it.uppercase() } }
         if (model.isBlank()) return@withContext null
         val key = "${make}_${model}_${car.optInt("shnat_yitzur")}".replace(Regex("[^A-Za-z0-9_]"), "_")
-        val f = File(dir(c), "mdl_$key.jpg")
-        val none = File(dir(c), "mdl_$key.none")
+        val f = File(dir(c), "mdl2_$key.jpg")
+        val none = File(dir(c), "mdl2_$key.none")
         if (!f.exists() && !none.exists()) {
-            val url = try { wikiImage("$make $model", car.optInt("shnat_yitzur"), model) }
+            val url = try { commonsImage(make, model, car.optInt("shnat_yitzur")) }
                       catch (_: Exception) { return@withContext null } // нет сети — попробуем в другой раз
             if (url == null) none.writeText("") else if (!download(url, f)) return@withContext null
         }
-        if (f.exists()) { Store.putCached(c, "ph_${r.plate}", f.absolutePath); f } else null
+        if (f.exists()) { Store.putCached(c, "ph2_${r.plate}", f.absolutePath); f } else null
     }
 
-    private fun wikiImage(query: String, year: Int, model: String): String? = run {
-        val q = URLEncoder.encode("$query $year", "UTF-8")
-        val u = "https://en.wikipedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=0&gsrlimit=5" +
-            "&gsrsearch=$q&prop=pageimages&piprop=thumbnail&pithumbsize=800"
-        val pages = JSONObject(http(u)).optJSONObject("query")?.optJSONObject("pages")
-        val list = pages?.keys()?.asSequence()?.map { pages.getJSONObject(it) }?.toList() ?: emptyList()
+    /**
+     * Фото нужного поколения: ищем в Wikimedia Commons файлы с годом в названии
+     * («2016 Hyundai Elantra … .jpg»), пробуем год, год+1, год−1. Не нашли — лучше без фото, чем чужое поколение.
+     */
+    private fun commonsImage(make: String, model: String, year: Int): String? {
+        if (year < 1990) return null
         val first = model.split(' ').first().lowercase()
-        val sorted = list.sortedBy { it.optInt("index", 99) }
-        (sorted.firstOrNull { it.optString("title").lowercase().contains(first) && it.has("thumbnail") }
-            ?: sorted.firstOrNull { it.has("thumbnail") })?.optJSONObject("thumbnail")?.optString("source")
+        val makeL = make.lowercase().split(' ').first()
+        val bad = listOf("interior", "dashboard", "engine", "badge", "logo", "wheel", "rear", "seat", "trunk", "detail", "cockpit", "motor")
+        for (y in listOf(year, year + 1, year - 1)) {
+            val q = URLEncoder.encode("$y $make $model", "UTF-8")
+            val u = "https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=20" +
+                "&gsrsearch=$q&prop=imageinfo&iiprop=url&iiurlwidth=800"
+            val pages = JSONObject(http(u)).optJSONObject("query")?.optJSONObject("pages") ?: continue
+            val list = pages.keys().asSequence().map { pages.getJSONObject(it) }.sortedBy { it.optInt("index", 99) }.toList()
+            val hit = list.firstOrNull { p ->
+                val t = p.optString("title").lowercase()
+                t.contains("$y") && t.contains(first) && t.contains(makeL) &&
+                    (t.endsWith(".jpg") || t.endsWith(".jpeg")) && bad.none { t.contains(it) }
+            } ?: continue
+            hit.optJSONArray("imageinfo")?.optJSONObject(0)?.optString("thumburl")?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        return null
     }
 
     private fun http(u: String): String {

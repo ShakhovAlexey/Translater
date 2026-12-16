@@ -159,7 +159,7 @@ object Facts {
         val tokef = s(r.car, "tokef_dt")
         if (tokef.length >= 10) {
             val d = LocalDate.parse(tokef.take(10))
-            if (d.isBefore(LocalDate.now())) f += Flag(2, "Лицензия на машину (רישיון רכב) просрочена с ${d.dmy()}")
+            if (d.isBefore(LocalDate.now())) f += Flag(2, "Лицензия на машину просрочена с ${d.dmy()}")
         }
         val types = r.owners.map { it.second }.toSet()
         val origin = s(r.history, "mkoriut_nm")

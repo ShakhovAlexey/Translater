@@ -444,7 +444,7 @@ fun CarDetails(r: Gov.Report, price: Ai.Price?, busy: Boolean, priceErr: String?
     val nBad = fl.count { it.level == 2 }; val nWarn = fl.count { it.level == 1 }
     Section("⚠️", "На что обратить внимание",
         badge = if (nBad + nWarn > 0) "${nBad + nWarn}" else "чисто", badgeColor = if (nBad > 0) Pal.Bad else if (nWarn > 0) Pal.Warn else Pal.Ok,
-        startOpen = nBad > 0) {
+        startOpen = false) {
         // Флаги
         Card {
             Facts.flags(c, r).forEach { f ->
@@ -728,7 +728,7 @@ fun EquipmentCard(m: org.json.JSONObject) {
 
 @Composable
 fun FileImage(file: java.io.File?, modifier: Modifier, maxSide: Int = 1000) {
-    val bmp by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, file?.path) {
+    val bmp by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, file?.path, file?.lastModified()) {
         value = withContext(Dispatchers.IO) { file?.let { Photos.decode(it, maxSide)?.asImageBitmap() } }
     }
     Box(modifier.background(Pal.Card2), contentAlignment = Alignment.Center) {
@@ -741,13 +741,21 @@ fun FileImage(file: java.io.File?, modifier: Modifier, maxSide: Int = 1000) {
 @Composable
 fun Hero(r: Gov.Report, score: Score?, price: Ai.Price?) {
     val c = LocalContext.current
-    val photo by produceState<java.io.File?>(Photos.known(c, r.plate), r.plate) { if (value == null) value = Photos.get(c, r) }
-    val own = Photos.known(c, r.plate)?.name?.startsWith("own_") == true
-    Box(Modifier.fillMaxWidth().height(210.dp).clip(RoundedCornerShape(20.dp))) {
+    val scope = rememberCoroutineScope()
+    var photo by remember(r.plate) { mutableStateOf(Photos.known(c, r.plate)) }
+    LaunchedEffect(r.plate) { if (photo == null) photo = Photos.get(c, r) }
+    val own = photo?.name?.startsWith("own_") == true
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) scope.launch { withContext(Dispatchers.IO) { Photos.saveOwnNow(c, uri, r.plate) }?.let { photo = null; photo = it } }
+    }
+    Box(Modifier.fillMaxWidth().height(210.dp).clip(RoundedCornerShape(20.dp))
+        .clickable { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
         FileImage(photo, Modifier.fillMaxSize(), 1200)
+        if (photo == null) Text("нажми, чтобы добавить фото", color = Pal.Muted, fontSize = 12.sp,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp))
         Box(Modifier.align(Alignment.BottomStart).padding(10.dp)) { PlateBadge(r.plate, big = false) }
-        if (photo != null && !own && photo?.name?.startsWith("mdl_") == true)
-            Text("фото модели", color = Color.White, fontSize = 11.sp,
+        if (photo != null && !own && photo?.name?.startsWith("mdl") == true)
+            Text("фото модели ${r.car?.optInt("shnat_yitzur") ?: ""}", color = Color.White, fontSize = 11.sp,
                 modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).clip(RoundedCornerShape(6.dp)).background(Color(0x99000000)).padding(horizontal = 6.dp, vertical = 2.dp))
     }
     val car = r.car
@@ -769,10 +777,16 @@ fun Hero(r: Gov.Report, score: Score?, price: Ai.Price?) {
         price?.mid?.takeIf { it > 0 }?.let { chip("≈ ${it.sp()} ₪") }
         Facts.km(r)?.let { chip("${(it / 1000)} т.км") }
         if (r.owners.isNotEmpty()) chip("рук: ${r.owners.size}")
+        val gear = when (r.model?.optInt("automatic_ind", -1)) { 1 -> "автомат"; 0 -> "механика"; else -> "" }
+        listOf(Ru.tr(c, Facts.s(car, "sug_delek_nm")), gear).filter { it.isNotBlank() }.joinToString(" · ").takeIf { it.isNotBlank() }?.let { chip(it) }
     }
     if (score != null && (score.pros.isNotEmpty() || score.cons.isNotEmpty())) Card {
-        score.pros.forEach { Text("＋ $it", color = Pal.Ok, fontSize = 14.sp, modifier = Modifier.padding(vertical = 2.dp)) }
-        score.cons.forEach { Text("－ $it", color = Pal.Bad, fontSize = 14.sp, modifier = Modifier.padding(vertical = 2.dp)) }
+        @Composable fun line(sign: String, t: String, col: Color) = Row(Modifier.padding(vertical = 3.dp)) {
+            Text(sign, color = col, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(20.dp))
+            Text(t, color = col, fontSize = 14.sp)
+        }
+        score.pros.forEach { line("+", it, Pal.Ok) }
+        score.cons.forEach { line("–", it, Pal.Bad) }
     }
 }
 
