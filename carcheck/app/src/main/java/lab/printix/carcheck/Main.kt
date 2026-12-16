@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -118,6 +119,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun App(shared: MutableState<Screen?>) {
+    val ctx = LocalContext.current
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
     LaunchedEffect(shared.value) { shared.value?.let { screen = it; shared.value = null } }
     if (screen != Screen.Home) BackHandler { screen = Screen.Home }
@@ -131,7 +133,7 @@ fun App(shared: MutableState<Screen?>) {
                 is Screen.Listing -> ListingScreen(s.images, s.text, onOpenCar = { screen = Screen.Result(it) }, onBack = { screen = Screen.Home })
                 is Screen.Shared -> SharedChoice(s.uris, onPlate = { screen = Screen.Photo(s.uris[0]) },
                     onListing = { screen = Screen.Listing(s.uris, "") }, onBack = { screen = Screen.Home })
-                is Screen.Photo -> PhotoScreen(s.uri, onPlate = { screen = Screen.Result(it) }, onBack = { screen = Screen.Home })
+                is Screen.Photo -> PhotoScreen(s.uri, onPlate = { Photos.saveOwn(ctx, s.uri, it); screen = Screen.Result(it) }, onBack = { screen = Screen.Home })
                 is Screen.Result -> ResultScreen(s.plate, onBack = { screen = Screen.Home })
                 Screen.Settings -> SettingsScreen(onBack = { screen = Screen.Home })
             }
@@ -274,15 +276,19 @@ fun HomeScreen(onPhoto: (Uri) -> Unit, onPlate: (String) -> Unit, onSettings: ()
                     }.padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     if (picking) Checkbox(h.plate in picked, null)
-                    PlateBadge(h.plate, big = false)
+                    FileImage(Photos.known(c, h.plate), Modifier.size(64.dp, 48.dp).clip(RoundedCornerShape(10.dp)), 200)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(h.title, color = Pal.Text, fontSize = 15.sp, maxLines = 1)
+                        Text(Plate.pretty(h.plate), color = Pal.Muted, fontSize = 12.sp)
                         val price = if (h.priceMid > 0) "≈ ${h.priceMid.sp()} ₪" else ""
                         val date = SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date(h.time))
                         Text(listOf(price, date).filter { it.isNotEmpty() }.joinToString(" · "), color = Pal.Muted, fontSize = 13.sp)
                     }
-                    IconButton(onClick = { Store.remove(c, h.plate); history = Store.history(c) }) {
+                    Scoring.cached(c, h.plate)?.let { sc ->
+                        Text("$sc", color = Scoring.color(sc), fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp))
+                    }
+                    if (picking) Spacer(Modifier.width(4.dp)) else IconButton(onClick = { Store.remove(c, h.plate); history = Store.history(c) }) {
                         Icon(Icons.Filled.Delete, "Удалить", tint = Pal.Muted)
                     }
                 }
@@ -404,7 +410,7 @@ fun ResultScreen(plate: String, onBack: () -> Unit) {
         val r = report
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { PlateBadge(plate) }
+            if (error != null || report == null) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { PlateBadge(plate) }
             if (error != null) {
                 Text(error!!, color = Pal.Bad)
                 Button(onClick = { attempt++ }) { Text("Повторить") }
@@ -418,12 +424,6 @@ fun ResultScreen(plate: String, onBack: () -> Unit) {
                 return@Column
             }
             key(trTick) { CarDetails(r, price, priceBusy, priceErr, onPrice = { loadPrice(r) }) }
-            if (r.car != null) {
-                IssuesCard(r)
-                NegotiateCard(r)
-                CostCard(r, price?.mid ?: 0)
-                LoanCard(price?.mid ?: 0)
-            }
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -437,129 +437,141 @@ fun CarDetails(r: Gov.Report, price: Ai.Price?, busy: Boolean, priceErr: String?
     val m = { k: String -> Facts.s(r.model, k) }
     val tr = { v: String -> Ru.tr(c, v) }
 
-    Text(Facts.title(c, r), color = Pal.Text, fontSize = 24.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
-        modifier = Modifier.fillMaxWidth())
-    if (s("ramat_gimur").isNotEmpty())
-        Text("Комплектация: ${tr(s("ramat_gimur"))}", color = Pal.Muted, fontSize = 15.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+    val score = remember(r, price) { Scoring.of(c, r, price) }
+    Hero(r, score, price)
 
-    // Цена
-    if (car != null) Card {
-        SectionTitle("💰 Цена")
-        when {
-            price != null -> {
-                Text("≈ ${price.mid.sp()} ₪", color = Pal.Accent, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-                Text("вилка ${price.low.sp()} – ${price.high.sp()} ₪", color = Pal.Text, fontSize = 15.sp)
-                if (price.note.isNotBlank()) Text(price.note, color = Pal.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
-                if (price.sources.isNotEmpty()) Text("Смотрел: " + price.sources.joinToString(", "), color = Pal.Muted, fontSize = 12.sp)
-                Text("Оценка ИИ, ориентир — проверь в мехироне.", color = Pal.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+    val fl = Facts.flags(c, r)
+    val nBad = fl.count { it.level == 2 }; val nWarn = fl.count { it.level == 1 }
+    Section("⚠️", "На что обратить внимание",
+        badge = if (nBad + nWarn > 0) "${nBad + nWarn}" else "чисто", badgeColor = if (nBad > 0) Pal.Bad else if (nWarn > 0) Pal.Warn else Pal.Ok,
+        startOpen = nBad > 0) {
+        // Флаги
+        Card {
+            Facts.flags(c, r).forEach { f ->
+                val (icon, color) = when (f.level) { 2 -> "⛔" to Pal.Bad; 1 -> "⚠️" to Pal.Warn; else -> "ℹ️" to Pal.Muted }
+                Row(Modifier.padding(vertical = 3.dp)) {
+                    Text(icon, fontSize = 14.sp); Spacer(Modifier.width(8.dp))
+                    Text(f.text, color = if (f.level == 0) Pal.Text else color, fontSize = 14.sp)
+                }
             }
-            busy -> Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp); Spacer(Modifier.width(10.dp))
-                Text("Claude оценивает цену по рынку (до минуты)…", color = Pal.Text, fontSize = 14.sp)
+        }
+        // Отзывные кампании
+        if (r.recalls.isNotEmpty()) Card {
+            SectionTitle("🔧 Не выполненные отзывные кампании")
+            r.recalls.forEach { rc ->
+                Text("• ${tr(rc.optString("SUG_TAKALA"))} (${dmy(rc.optString("TAARICH_PTICHA"))})", color = Pal.Text, fontSize = 14.sp)
+                Text(rc.optString("TEUR_TAKALA"), color = Pal.Muted, fontSize = 13.sp, modifier = Modifier.padding(start = 12.dp, bottom = 6.dp))
             }
-            priceErr != null -> Text("Не получилось: $priceErr", color = Pal.Bad, fontSize = 14.sp)
-            Store.apiKey(c).isEmpty() -> Text("Вставь ключ Claude API в настройках, чтобы получить оценку.", color = Pal.Muted, fontSize = 14.sp)
+            Text("Бесплатно чинится у импортёра. Описание на иврите.", color = Pal.Muted, fontSize = 12.sp)
         }
-        Facts.newPrice(r)?.let { (lo, hi) ->
-            val imp = r.prices.firstOrNull()?.optString("shem_yevuan")?.let { tr(it) } ?: ""
-            Row2("Цена новой (${s("shnat_yitzur")})", if (lo == hi) "${lo.sp()} ₪" else "${lo.sp()} – ${hi.sp()} ₪")
-            Row2("Импортёр", imp)
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (!busy && Store.apiKey(c).isNotEmpty())
-                OutlinedButton(onClick = onPrice) { Text(if (price == null) "Оценить" else "Обновить", color = Pal.Text) }
-            Button(onClick = {
-                copy(c, listOf(Facts.make(c, r), s("kinuy_mishari"), s("shnat_yitzur"), s("ramat_gimur")).filter { it.isNotEmpty() }.joinToString(" "))
-                openUrl(c, "https://www.yad2.co.il/price-list")
-            }) { Text("Мехирон Yad2") }
-        }
-        Text("Кнопка копирует модель и открывает мехирон — вставь в поиск.", color = Pal.Muted, fontSize = 12.sp)
-    }
 
-    // Флаги
-    Card {
-        SectionTitle("⚠️ На что обратить внимание")
-        Facts.flags(c, r).forEach { f ->
-            val (icon, color) = when (f.level) { 2 -> "⛔" to Pal.Bad; 1 -> "⚠️" to Pal.Warn; else -> "ℹ️" to Pal.Muted }
-            Row(Modifier.padding(vertical = 3.dp)) {
-                Text(icon, fontSize = 14.sp); Spacer(Modifier.width(8.dp))
-                Text(f.text, color = if (f.level == 0) Pal.Text else color, fontSize = 14.sp)
-            }
-        }
     }
     if (car == null) return
 
-    // Основное
-    Card {
-        SectionTitle("🚗 Машина")
-        Row2("Марка", Facts.make(c, r))
-        Row2("Страна сборки", Facts.country(c, r))
-        Row2("Модель", listOf(s("kinuy_mishari"), s("degem_nm")).filter { it.isNotEmpty() }.distinct().joinToString(" · "))
-        Row2("Комплектация", tr(s("ramat_gimur")))
-        Row2("Год выпуска", s("shnat_yitzur"))
-        Row2("На дороге с", dmy(Facts.s(r.history, "rishum_rishon_dt")).ifEmpty { s("moed_aliya_lakvish") })
-        Row2("Цвет", tr(s("tzeva_rechev")))
-        Row2("Кузов", tr(m("merkav")))
-        Row2("Владение сейчас", tr(s("baalut")))
-        Row2("VIN", s("misgeret").ifEmpty { s("shilda") })
-    }
-
-    // Пробег и тест
-    Card {
-        SectionTitle("🛠 Пробег и тест")
-        Row2("Пробег на последнем тесте", Facts.km(r)?.let { "${it.sp()} км" } ?: "нет данных")
-        Facts.km(r)?.let { km -> Facts.yearsOnRoad(r)?.takeIf { it > 0.5 }?.let { y -> Row2("В среднем за год", "${(km / y).toInt().sp()} км") } }
-        Row2("Последний тест", dmy(s("mivchan_acharon_dt")))
-        Row2("Лицензия (רישיון) до", dmy(s("tokef_dt")))
-        Fees.of(r)?.let { f ->
-            Row2("Лицензия в год (אגרה)", "${f.annual.sp()} ₪ + радио ${Fees.RADIO} ₪ = ${f.total.sp()} ₪")
-            Text("Группа ${f.group}, выпуск ${f.year} — ${Fees.SOURCE}" + if (f.outdated) ". Таблица могла обновиться 1 апреля." else "",
-                color = Pal.Muted, fontSize = 12.sp)
+    Section("💰", "Цена и торг", badge = price?.mid?.takeIf { it > 0 }?.let { "≈ ${it.sp()} ₪" } ?: "") {
+        // Цена
+        if (car != null) Card {
+            when {
+                price != null -> {
+                    Text("≈ ${price.mid.sp()} ₪", color = Pal.Accent, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                    Text("вилка ${price.low.sp()} – ${price.high.sp()} ₪", color = Pal.Text, fontSize = 15.sp)
+                    if (price.note.isNotBlank()) Text(price.note, color = Pal.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+                    if (price.sources.isNotEmpty()) Text("Смотрел: " + price.sources.joinToString(", "), color = Pal.Muted, fontSize = 12.sp)
+                    Text("Оценка ИИ, ориентир — проверь в мехироне.", color = Pal.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+                }
+                busy -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp); Spacer(Modifier.width(10.dp))
+                    Text("Claude оценивает цену по рынку (до минуты)…", color = Pal.Text, fontSize = 14.sp)
+                }
+                priceErr != null -> Text("Не получилось: $priceErr", color = Pal.Bad, fontSize = 14.sp)
+                Store.apiKey(c).isEmpty() -> Text("Вставь ключ Claude API в настройках, чтобы получить оценку.", color = Pal.Muted, fontSize = 14.sp)
+            }
+            Facts.newPrice(r)?.let { (lo, hi) ->
+                val imp = r.prices.firstOrNull()?.optString("shem_yevuan")?.let { tr(it) } ?: ""
+                Row2("Цена новой (${s("shnat_yitzur")})", if (lo == hi) "${lo.sp()} ₪" else "${lo.sp()} – ${hi.sp()} ₪")
+                Row2("Импортёр", imp)
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!busy && Store.apiKey(c).isNotEmpty())
+                    OutlinedButton(onClick = onPrice) { Text(if (price == null) "Оценить" else "Обновить", color = Pal.Text) }
+                Button(onClick = {
+                    copy(c, listOf(Facts.make(c, r), s("kinuy_mishari"), s("shnat_yitzur"), s("ramat_gimur")).filter { it.isNotEmpty() }.joinToString(" "))
+                    openUrl(c, "https://www.yad2.co.il/price-list")
+                }) { Text("Мехирон Yad2") }
+            }
+            Text("Кнопка копирует модель и открывает мехирон — вставь в поиск.", color = Pal.Muted, fontSize = 12.sp)
         }
-        Row2("Шины", listOf(s("zmig_kidmi"), s("zmig_ahori")).filter { it.isNotEmpty() }.distinct().joinToString(" / "))
-        Row2("Фаркоп", tr(Facts.s(r.extra, "grira_nm")))
+
+        NegotiateCard(r)
     }
+    Section("🚗", "Машина и оснащение", badge = Facts.s(car, "ramat_gimur").let { tr(it) }) {
+        // Основное
+        Card {
+            SectionTitle("🚗 Машина")
+            Row2("Марка", Facts.make(c, r))
+            Row2("Страна сборки", Facts.country(c, r))
+            Row2("Модель", listOf(s("kinuy_mishari"), s("degem_nm")).filter { it.isNotEmpty() }.distinct().joinToString(" · "))
+            Row2("Комплектация", tr(s("ramat_gimur")))
+            Row2("Год выпуска", s("shnat_yitzur"))
+            Row2("На дороге с", dmy(Facts.s(r.history, "rishum_rishon_dt")).ifEmpty { s("moed_aliya_lakvish") })
+            Row2("Цвет", tr(s("tzeva_rechev")))
+            Row2("Кузов", tr(m("merkav")))
+            Row2("Владение сейчас", tr(s("baalut")))
+            Row2("VIN", s("misgeret").ifEmpty { s("shilda") })
+        }
 
-    // Двигатель и оснащение
-    if (r.model != null || s("sug_delek_nm").isNotEmpty()) Card {
-        SectionTitle("⚙️ Двигатель и оснащение")
-        Row2("Топливо", tr(s("sug_delek_nm").ifEmpty { m("delek_nm") }))
-        Row2("Объём", m("nefah_manoa").ifEmpty { s("nefach_manoa") }.let { if (it.isNotEmpty() && it != "0") "$it см³" else "" })
-        Row2("Мощность", m("koah_sus").let { if (it.isNotEmpty() && it != "0") "$it л.с." else "" })
-        Row2("Двигатель", s("degem_manoa"))
-        Row2("Коробка", when (r.model?.optInt("automatic_ind", -1)) { 1 -> "автомат"; 0 -> "механика"; else -> "" })
-        Row2("Привод", tr(m("hanaa_nm")).takeIf { it != "неизвестно" } ?: "")
-        Row2("Двери / места", listOf(m("mispar_dlatot"), m("mispar_moshavim")).filter { it.isNotEmpty() && it != "0" }.joinToString(" / "))
-        Row2("Подушек безопасности", m("mispar_kariot_avir").takeIf { it != "0" } ?: "")
-        Row2("Уровень безопасности", r.model?.optInt("ramat_eivzur_betihuty", -1)?.takeIf { it >= 0 }?.let { "$it из 8" }
-            ?: car.optInt("ramat_eivzur_betihuty", -1).takeIf { it > 0 }?.let { "$it из 8" } ?: "")
-        Row2("Группа загрязнения", (r.model?.optInt("kvutzat_zihum") ?: car.optInt("kvutzat_zihum")).takeIf { it > 0 }?.let { "$it из 15" } ?: "")
-    }
+        // Двигатель и оснащение
+        if (r.model != null || s("sug_delek_nm").isNotEmpty()) Card {
+            SectionTitle("⚙️ Двигатель и оснащение")
+            Row2("Топливо", tr(s("sug_delek_nm").ifEmpty { m("delek_nm") }))
+            Row2("Объём", m("nefah_manoa").ifEmpty { s("nefach_manoa") }.let { if (it.isNotEmpty() && it != "0") "$it см³" else "" })
+            Row2("Мощность", m("koah_sus").let { if (it.isNotEmpty() && it != "0") "$it л.с." else "" })
+            Row2("Двигатель", s("degem_manoa"))
+            Row2("Коробка", when (r.model?.optInt("automatic_ind", -1)) { 1 -> "автомат"; 0 -> "механика"; else -> "" })
+            Row2("Привод", tr(m("hanaa_nm")).takeIf { it != "неизвестно" } ?: "")
+            Row2("Двери / места", listOf(m("mispar_dlatot"), m("mispar_moshavim")).filter { it.isNotEmpty() && it != "0" }.joinToString(" / "))
+            Row2("Подушек безопасности", m("mispar_kariot_avir").takeIf { it != "0" } ?: "")
+            Row2("Уровень безопасности", r.model?.optInt("ramat_eivzur_betihuty", -1)?.takeIf { it >= 0 }?.let { "$it из 8" }
+                ?: car.optInt("ramat_eivzur_betihuty", -1).takeIf { it > 0 }?.let { "$it из 8" } ?: "")
+            Row2("Группа загрязнения", (r.model?.optInt("kvutzat_zihum") ?: car.optInt("kvutzat_zihum")).takeIf { it > 0 }?.let { "$it из 15" } ?: "")
+        }
 
-    // Оснащение — полный список: что есть и чего нет
-    r.model?.let { EquipmentCard(it) }
-
-    // Владельцы
-    Card {
-        SectionTitle("👥 История владельцев")
-        if (r.owners.isEmpty()) Text("Нет данных (база есть только для частных машин с 2017 года)", color = Pal.Muted, fontSize = 14.sp)
-        else {
-            Text("Рук: ${r.owners.size}", color = Pal.Text, fontWeight = FontWeight.SemiBold)
-            Facts.ownerPeriods(r).forEachIndexed { i, (date, type) ->
-                Row2("${i + 1}. с $date", tr(type))
+        r.model?.let { EquipmentCard(it) }
+        // Владельцы
+        Card {
+            SectionTitle("👥 История владельцев")
+            if (r.owners.isEmpty()) Text("Нет данных (база есть только для частных машин с 2017 года)", color = Pal.Muted, fontSize = 14.sp)
+            else {
+                Text("Рук: ${r.owners.size}", color = Pal.Text, fontWeight = FontWeight.SemiBold)
+                Facts.ownerPeriods(r).forEachIndexed { i, (date, type) ->
+                    Row2("${i + 1}. с $date", tr(type))
+                }
             }
         }
-    }
 
-    // Отзывные кампании
-    if (r.recalls.isNotEmpty()) Card {
-        SectionTitle("🔧 Не выполненные отзывные кампании")
-        r.recalls.forEach { rc ->
-            Text("• ${tr(rc.optString("SUG_TAKALA"))} (${dmy(rc.optString("TAARICH_PTICHA"))})", color = Pal.Text, fontSize = 14.sp)
-            Text(rc.optString("TEUR_TAKALA"), color = Pal.Muted, fontSize = 13.sp, modifier = Modifier.padding(start = 12.dp, bottom = 6.dp))
+    }
+    Section("🛠", "Пробег, тест, лицензия", badge = Facts.km(r)?.let { "${(it / 1000)} т.км" } ?: "") {
+        // Пробег и тест
+        Card {
+            Row2("Пробег на последнем тесте", Facts.km(r)?.let { "${it.sp()} км" } ?: "нет данных")
+            Facts.km(r)?.let { km -> Facts.yearsOnRoad(r)?.takeIf { it > 0.5 }?.let { y -> Row2("В среднем за год", "${(km / y).toInt().sp()} км") } }
+            Row2("Последний тест", dmy(s("mivchan_acharon_dt")))
+            Row2("Лицензия (רישיון) до", dmy(s("tokef_dt")))
+            Fees.of(r)?.let { f ->
+                Row2("Лицензия в год (אגרה)", "${f.annual.sp()} ₪ + радио ${Fees.RADIO} ₪ = ${f.total.sp()} ₪")
+                Text("Группа ${f.group}, выпуск ${f.year} — ${Fees.SOURCE}" + if (f.outdated) ". Таблица могла обновиться 1 апреля." else "",
+                    color = Pal.Muted, fontSize = 12.sp)
+            }
+            Row2("Шины", listOf(s("zmig_kidmi"), s("zmig_ahori")).filter { it.isNotEmpty() }.distinct().joinToString(" / "))
+            Row2("Фаркоп", tr(Facts.s(r.extra, "grira_nm")))
         }
-        Text("Бесплатно чинится у импортёра. Описание на иврите.", color = Pal.Muted, fontSize = 12.sp)
+
+    }
+    Section("🩺", "Болячки и осмотр", badge = ModelIssues.cached(c, r)?.let { "${it.issues.size}" } ?: "") { IssuesCard(r) }
+    Section("📊", "Расходы и кредит", badge = OwnCost.cached(c, r)?.let { "${it.total.sp()} ₪/мес" } ?: "") {
+        CostCard(r, price?.mid ?: 0)
+        LoanCard(price?.mid ?: 0)
     }
 
     Text("Источник: открытые базы Минтранса (data.gov.il). Данных о владельце там нет.", color = Pal.Muted, fontSize = 12.sp,
@@ -709,5 +721,85 @@ fun EquipmentCard(m: org.json.JSONObject) {
         }
         Text("По данным Минтранса для этой комплектации. Допы, поставленные потом, тут не видны.", color = Pal.Muted, fontSize = 12.sp,
             modifier = Modifier.padding(top = 6.dp))
+    }
+}
+
+// ---------- новые элементы: фото, оценка, сворачиваемые разделы ----------
+
+@Composable
+fun FileImage(file: java.io.File?, modifier: Modifier, maxSide: Int = 1000) {
+    val bmp by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, file?.path) {
+        value = withContext(Dispatchers.IO) { file?.let { Photos.decode(it, maxSide)?.asImageBitmap() } }
+    }
+    Box(modifier.background(Pal.Card2), contentAlignment = Alignment.Center) {
+        val b = bmp
+        if (b != null) androidx.compose.foundation.Image(b, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        else Text("🚗", fontSize = 22.sp)
+    }
+}
+
+@Composable
+fun Hero(r: Gov.Report, score: Score?, price: Ai.Price?) {
+    val c = LocalContext.current
+    val photo by produceState<java.io.File?>(Photos.known(c, r.plate), r.plate) { if (value == null) value = Photos.get(c, r) }
+    val own = Photos.known(c, r.plate)?.name?.startsWith("own_") == true
+    Box(Modifier.fillMaxWidth().height(210.dp).clip(RoundedCornerShape(20.dp))) {
+        FileImage(photo, Modifier.fillMaxSize(), 1200)
+        Box(Modifier.align(Alignment.BottomStart).padding(10.dp)) { PlateBadge(r.plate, big = false) }
+        if (photo != null && !own && photo?.name?.startsWith("mdl_") == true)
+            Text("фото модели", color = Color.White, fontSize = 11.sp,
+                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).clip(RoundedCornerShape(6.dp)).background(Color(0x99000000)).padding(horizontal = 6.dp, vertical = 2.dp))
+    }
+    val car = r.car
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        if (score != null) {
+            ScoreRing(score.value, score.color)
+            Spacer(Modifier.width(14.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(Facts.title(c, r), color = Pal.Text, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+            if (car != null) Text(listOf(Ru.tr(c, Facts.s(car, "ramat_gimur")), Ru.tr(c, Facts.s(car, "tzeva_rechev"))).filter { it.isNotBlank() }.joinToString(" · "),
+                color = Pal.Muted, fontSize = 14.sp)
+            if (score != null) Text(score.verdict, color = score.color, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+    if (car != null) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+        @Composable fun chip(t: String) = Text(t, color = Pal.Text, fontSize = 13.sp,
+            modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Pal.Card).padding(horizontal = 10.dp, vertical = 6.dp))
+        price?.mid?.takeIf { it > 0 }?.let { chip("≈ ${it.sp()} ₪") }
+        Facts.km(r)?.let { chip("${(it / 1000)} т.км") }
+        if (r.owners.isNotEmpty()) chip("рук: ${r.owners.size}")
+    }
+    if (score != null && (score.pros.isNotEmpty() || score.cons.isNotEmpty())) Card {
+        score.pros.forEach { Text("＋ $it", color = Pal.Ok, fontSize = 14.sp, modifier = Modifier.padding(vertical = 2.dp)) }
+        score.cons.forEach { Text("－ $it", color = Pal.Bad, fontSize = 14.sp, modifier = Modifier.padding(vertical = 2.dp)) }
+    }
+}
+
+@Composable
+fun ScoreRing(v: Int, color: Color) {
+    Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
+        androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+            val st = androidx.compose.ui.graphics.drawscope.Stroke(width = 7.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            drawArc(Pal.Card2, 0f, 360f, false, style = st)
+            drawArc(color, -90f, 360f * v / 100f, false, style = st)
+        }
+        Text("$v", color = Pal.Text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+fun Section(icon: String, title: String, badge: String = "", badgeColor: Color = Pal.Muted, startOpen: Boolean = false,
+            content: @Composable ColumnScope.() -> Unit) {
+    var open by androidx.compose.runtime.saveable.rememberSaveable(title) { mutableStateOf(startOpen) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (open) Pal.Card2 else Pal.Card)
+            .clickable { open = !open }.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(icon, fontSize = 18.sp); Spacer(Modifier.width(10.dp))
+            Text(title, color = Pal.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            if (badge.isNotBlank()) Text(badge, color = badgeColor, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(end = 8.dp))
+            Text(if (open) "▴" else "▾", color = Pal.Muted, fontSize = 16.sp)
+        }
+        if (open) content()
     }
 }

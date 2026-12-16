@@ -14,6 +14,7 @@ class Listing(
     val plate: String, val make: String, val model: String, val year: Int, val km: Int, val hand: Int,
     val origin: String,   // private / leasing / rental / company / unknown
     val color: String, val price: Long, val gearbox: String, val engine: String, val claims: String,
+    val photo: String = "",
 )
 
 class Mismatch(val level: Int, val text: String)
@@ -89,7 +90,7 @@ object ListingCheck {
         val j = Ai.json(Ai.call(c, Ai.FAST, "Ты аккуратно извлекаешь данные из автообъявлений. Не выдумывай: чего нет — пусто или 0.", content, 700))
         return Listing(Plate.clean(j.optString("plate")), j.optString("make"), j.optString("model"), j.optInt("year"),
             j.optInt("km"), j.optInt("hand"), j.optString("origin", "unknown"), j.optString("color"), j.optLong("price"),
-            j.optString("gearbox"), j.optString("engine"), j.optString("claims"))
+            j.optString("gearbox"), j.optString("engine"), j.optString("claims"), page?.photos?.firstOrNull() ?: "")
     }
 
     fun compare(c: Context, l: Listing, r: Gov.Report): List<Mismatch> {

@@ -1,0 +1,111 @@
+package lab.printix.carcheck
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
+import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+/**
+ * Фото машины по приоритету: своё фото (снимал номер) → фото из объявления → фото модели из Википедии.
+ * Всё кэшируется в памяти телефона.
+ */
+object Photos {
+    private fun dir(c: Context) = File(c.filesDir, "carphotos").apply { mkdirs() }
+    private fun own(c: Context, plate: String) = File(dir(c), "own_$plate.jpg")
+    private fun ad(c: Context, plate: String) = File(dir(c), "ad_$plate.jpg")
+
+    /** Файл фото, уже найденный для этого номера (для миниатюр в истории). */
+    fun known(c: Context, plate: String): File? {
+        own(c, plate).takeIf { it.exists() }?.let { return it }
+        ad(c, plate).takeIf { it.exists() }?.let { return it }
+        return Store.cached(c, "ph_$plate")?.let { File(it) }?.takeIf { it.exists() }
+    }
+
+    /** Сохранить снимок с номером как фото машины (в фоне, с поворотом по EXIF). */
+    fun saveOwn(c: Context, uri: Uri, plate: String) {
+        Thread {
+            try {
+                val bmp = Ai.decodeScaled(c, uri, 1280) ?: return@Thread
+                val rot = c.contentResolver.openInputStream(uri)?.use {
+                    when (ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                        ExifInterface.ORIENTATION_ROTATE_90 -> 90f; ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                        ExifInterface.ORIENTATION_ROTATE_270 -> 270f; else -> 0f
+                    }
+                } ?: 0f
+                val out = if (rot == 0f) bmp else Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(rot) }, true)
+                own(c, plate).outputStream().use { out.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+            } catch (_: Exception) {}
+        }.start()
+    }
+
+    suspend fun get(c: Context, r: Gov.Report): File? = withContext(Dispatchers.IO) {
+        known(c, r.plate)?.let { return@withContext it }
+        // фото из проверенного объявления
+        SavedListing.photo(c, r.plate).takeIf { it.isNotBlank() }?.let { url ->
+            if (download(url, ad(c, r.plate))) return@withContext ad(c, r.plate)
+        }
+        // фото модели из Википедии
+        val car = r.car ?: return@withContext null
+        val make = Facts.make(c, r).takeIf { !Ru.hasHebrew(it) } ?: ""
+        val noise = setOf("HSD", "HB", "TS", "HYBRID", "PHEV", "HEV", "EV", "SW", "SEDAN", "5D", "4D", "3D", "AUTO", "SPORT", "PLUS")
+        val model = Facts.s(car, "kinuy_mishari").split(' ', '-').filter { it.isNotBlank() && it.uppercase() !in noise }.take(2)
+            .joinToString(" ") { w -> if (w.length <= 3 && w.any(Char::isDigit)) w else w.lowercase().replaceFirstChar { it.uppercase() } }
+        if (model.isBlank()) return@withContext null
+        val key = "${make}_${model}_${car.optInt("shnat_yitzur")}".replace(Regex("[^A-Za-z0-9_]"), "_")
+        val f = File(dir(c), "mdl_$key.jpg")
+        val none = File(dir(c), "mdl_$key.none")
+        if (!f.exists() && !none.exists()) {
+            val url = try { wikiImage("$make $model", car.optInt("shnat_yitzur"), model) }
+                      catch (_: Exception) { return@withContext null } // нет сети — попробуем в другой раз
+            if (url == null) none.writeText("") else if (!download(url, f)) return@withContext null
+        }
+        if (f.exists()) { Store.putCached(c, "ph_${r.plate}", f.absolutePath); f } else null
+    }
+
+    private fun wikiImage(query: String, year: Int, model: String): String? = run {
+        val q = URLEncoder.encode("$query $year", "UTF-8")
+        val u = "https://en.wikipedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=0&gsrlimit=5" +
+            "&gsrsearch=$q&prop=pageimages&piprop=thumbnail&pithumbsize=800"
+        val pages = JSONObject(http(u)).optJSONObject("query")?.optJSONObject("pages")
+        val list = pages?.keys()?.asSequence()?.map { pages.getJSONObject(it) }?.toList() ?: emptyList()
+        val first = model.split(' ').first().lowercase()
+        val sorted = list.sortedBy { it.optInt("index", 99) }
+        (sorted.firstOrNull { it.optString("title").lowercase().contains(first) && it.has("thumbnail") }
+            ?: sorted.firstOrNull { it.has("thumbnail") })?.optJSONObject("thumbnail")?.optString("source")
+    }
+
+    private fun http(u: String): String {
+        val conn = (URL(u).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 10000; readTimeout = 20000
+            setRequestProperty("User-Agent", "CarCheck/1.0 (personal Android app)")
+        }
+        try { return conn.inputStream.bufferedReader().use { it.readText() } } finally { conn.disconnect() }
+    }
+
+    private fun download(u: String, to: File): Boolean = try {
+        val conn = (URL(u).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 10000; readTimeout = 30000; instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "CarCheck/1.0 (personal Android app)")
+        }
+        val bytes = conn.inputStream.use { it.readBytes() }; conn.disconnect()
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+        if (o.outWidth > 50) { to.writeBytes(bytes); true } else false
+    } catch (_: Exception) { false }
+
+    fun decode(f: File, maxSide: Int): Bitmap? {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(f.absolutePath, o)
+        var s = 1; while (maxOf(o.outWidth, o.outHeight) / (s * 2) >= maxSide) s *= 2
+        return BitmapFactory.decodeFile(f.absolutePath, BitmapFactory.Options().apply { inSampleSize = s })
+    }
+}

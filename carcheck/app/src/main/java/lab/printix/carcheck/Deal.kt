@@ -9,10 +9,11 @@ import org.json.JSONObject
 // ======================= сохранённая проверка объявления (для торга и сравнения) =======================
 
 object SavedListing {
-    fun save(c: Context, plate: String, price: Long, mism: List<Mismatch>, claims: String) {
+    fun save(c: Context, plate: String, price: Long, mism: List<Mismatch>, claims: String, photo: String = "") {
         val a = JSONArray(); mism.forEach { a.put(JSONObject().put("l", it.level).put("t", it.text)) }
-        Store.putCached(c, "lst_$plate", JSONObject().put("price", price).put("m", a).put("claims", claims).toString())
+        Store.putCached(c, "lst_$plate", JSONObject().put("price", price).put("m", a).put("claims", claims).put("photo", photo).toString())
     }
+    fun photo(c: Context, plate: String): String = get(c, plate)?.optString("photo") ?: ""
     fun price(c: Context, plate: String): Long = get(c, plate)?.optLong("price") ?: 0
     fun mismatches(c: Context, plate: String): List<Mismatch> {
         val a = get(c, plate)?.optJSONArray("m") ?: return emptyList()

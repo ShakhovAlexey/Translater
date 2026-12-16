@@ -67,7 +67,7 @@ fun ListingScreen(initialImages: List<Uri>, initialText: String, onOpenCar: (Str
                 if (r.car != null) Store.save(c, p, Facts.title(c, r))
                 val res = ListingCheck.compare(c, Listing(p, l.make, l.model, l.year, l.km, l.hand, l.origin, l.color, l.price, l.gearbox, l.engine, l.claims), r)
                 result = res
-                SavedListing.save(c, p, l.price, res, l.claims)
+                SavedListing.save(c, p, l.price, res, l.claims, l.photo)
             } catch (e: Exception) { err = "Нет связи с data.gov.il" }
             busy = ""
         }
