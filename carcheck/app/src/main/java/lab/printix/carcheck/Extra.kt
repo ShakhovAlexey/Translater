@@ -207,7 +207,7 @@ class CostLine(val name: String, val perMonth: Long, val note: String)
 class Costs(val lines: List<CostLine>, val total: Long, val note: String)
 
 object OwnCost {
-    fun key(c: Context, r: Gov.Report) = "cost_${r.plate}_${Store.kmPerYear(c)}_${Store.driverAge(c)}_${Store.experience(c)}"
+    fun key(c: Context, r: Gov.Report) = "cost2_${r.plate}_${Store.kmPerYear(c)}_${Store.driverAge(c)}_${Store.experience(c)}"
 
     fun cached(c: Context, r: Gov.Report): Costs? = try { Store.cached(c, key(c, r))?.takeIf { it.isNotBlank() }?.let { parse(JSONObject(it)) } } catch (e: Exception) { null }
 
@@ -219,13 +219,31 @@ object OwnCost {
 Двигатель ${m("nefah_manoa")} см³, ${m("koah_sus")} л.с., CO2 WLTP: ${m("CO2_WLTP")} г/км, группа налога (קבוצת אגרה): ${m("kvuzat_agra_cd").ifEmpty { "неизвестна" }}, группа загрязнения: ${s("kvutzat_zihum")}
 Пробег сейчас ~${Facts.km(r) ?: "?"} км. Цена машины ~${if (carPrice > 0) carPrice.sp() else "?"} ₪.
 Водитель: ${Store.driverAge(c)} лет, стаж ${Store.experience(c)} лет, без аварий. Пробег в год: ${Store.kmPerYear(c).sp()} км. Живёт на севере (Ноф-ха-Галиль)."""
+        val fee = Fees.of(r)
+        val feeRule = if (fee != null) "Ежегодную лицензию (אגרת רישוי) НЕ считай и не включай в lines — она уже посчитана точно по таблице Минтранса."
+            else "Включи ежегодную лицензию (אגרת רישוי) по группе и году выпуска."
         val sys = """Ты считаешь стоимость владения машиной в Израиле на ${LocalDate.now().year} год. Сегодня ${LocalDate.now()}.
-Посчитай средние расходы В МЕСЯЦ в шекелях: налог/лицензия (אגרת רישוי по группе), обязательная страховка (ביטוח חובה), каско (מקיף) при такой цене,
+$feeRule
+Посчитай средние расходы В МЕСЯЦ в шекелях: обязательная страховка (ביטוח חובה), каско (מקיף) при такой цене,
 топливо или зарядка (расход из CO2 или по модели, текущая цена бензина/дизеля/электричества в Израиле), плановое ТО, шины, тест (טסט).
-Если есть веб-поиск — уточни текущую цену топлива и таблицу אגרת רישוי, не больше 3 запросов.
+Если есть веб-поиск — уточни текущую цену топлива, не больше 3 запросов.
 Верни ТОЛЬКО JSON:
 {"lines":[{"name":"по-русски","per_month":число,"note":"как посчитал, коротко"}],"note":"1 предложение: что сильнее всего влияет и где можно сэкономить"}"""
         val j = Ai.json(Ai.smartWithSearch(c, sys, JSONArray().put(Ai.text(info)), 6000), "{\"lines\"")
+        if (fee != null) {
+            // на всякий случай убираем строку лицензии, если ИИ всё же её добавил, и ставим точную
+            val a = j.optJSONArray("lines") ?: JSONArray()
+            val keep = JSONArray()
+            for (i in 0 until a.length()) {
+                val n = a.getJSONObject(i).optString("name").lowercase()
+                if (!(n.contains("лиценз") || n.contains("агра") || n.contains("налог") || n.contains("אגר"))) keep.put(a.getJSONObject(i))
+            }
+            val line = JSONObject().put("name", "Лицензия (אגרה) + радио").put("per_month", Math.round(fee.total / 12.0))
+                .put("note", "${fee.annual} ₪ + ${Fees.RADIO} ₪ в год — группа ${fee.group}, выпуск ${fee.year}, ${Fees.SOURCE}" +
+                    if (fee.outdated) " (таблица могла обновиться 1 апреля)" else "")
+            val out = JSONArray().put(line); for (i in 0 until keep.length()) out.put(keep.get(i))
+            j.put("lines", out)
+        }
         Store.putCached(c, key(c, r), j.toString())
         return parse(j)
     }

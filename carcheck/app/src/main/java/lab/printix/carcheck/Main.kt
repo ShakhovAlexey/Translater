@@ -512,6 +512,11 @@ fun CarDetails(r: Gov.Report, price: Ai.Price?, busy: Boolean, priceErr: String?
         Facts.km(r)?.let { km -> Facts.yearsOnRoad(r)?.takeIf { it > 0.5 }?.let { y -> Row2("В среднем за год", "${(km / y).toInt().sp()} км") } }
         Row2("Последний тест", dmy(s("mivchan_acharon_dt")))
         Row2("Лицензия (רישיון) до", dmy(s("tokef_dt")))
+        Fees.of(r)?.let { f ->
+            Row2("Лицензия в год (אגרה)", "${f.annual.sp()} ₪ + радио ${Fees.RADIO} ₪ = ${f.total.sp()} ₪")
+            Text("Группа ${f.group}, выпуск ${f.year} — ${Fees.SOURCE}" + if (f.outdated) ". Таблица могла обновиться 1 апреля." else "",
+                color = Pal.Muted, fontSize = 12.sp)
+        }
         Row2("Шины", listOf(s("zmig_kidmi"), s("zmig_ahori")).filter { it.isNotEmpty() }.distinct().joinToString(" / "))
         Row2("Фаркоп", tr(Facts.s(r.extra, "grira_nm")))
     }
