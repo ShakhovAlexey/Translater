@@ -79,6 +79,7 @@ sealed class Screen {
     data class Result(val plate: String) : Screen()
     data class Listing(val images: List<Uri>, val text: String) : Screen()
     data class Shared(val uris: List<Uri>) : Screen()
+    data class Compare(val plates: List<String>) : Screen()
     object Settings : Screen()
 }
 
@@ -124,7 +125,9 @@ fun App(shared: MutableState<Screen?>) {
         Box(Modifier.systemBarsPadding()) {
             when (val s = screen) {
                 Screen.Home -> HomeScreen(onPhoto = { screen = Screen.Photo(it) }, onPlate = { screen = Screen.Result(it) },
-                    onSettings = { screen = Screen.Settings }, onListing = { screen = Screen.Listing(emptyList(), "") })
+                    onSettings = { screen = Screen.Settings }, onListing = { screen = Screen.Listing(emptyList(), "") },
+                    onCompare = { screen = Screen.Compare(it) })
+                is Screen.Compare -> CompareScreen(s.plates, onOpen = { screen = Screen.Result(it) }, onBack = { screen = Screen.Home })
                 is Screen.Listing -> ListingScreen(s.images, s.text, onOpenCar = { screen = Screen.Result(it) }, onBack = { screen = Screen.Home })
                 is Screen.Shared -> SharedChoice(s.uris, onPlate = { screen = Screen.Photo(s.uris[0]) },
                     onListing = { screen = Screen.Listing(s.uris, "") }, onBack = { screen = Screen.Home })
@@ -201,13 +204,15 @@ fun copy(c: Context, text: String) {
 // ---------- главный экран ----------
 
 @Composable
-fun HomeScreen(onPhoto: (Uri) -> Unit, onPlate: (String) -> Unit, onSettings: () -> Unit, onListing: () -> Unit) {
+fun HomeScreen(onPhoto: (Uri) -> Unit, onPlate: (String) -> Unit, onSettings: () -> Unit, onListing: () -> Unit, onCompare: (List<String>) -> Unit) {
     val c = LocalContext.current
     var pending by remember { mutableStateOf<Uri?>(null) }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> pending?.let { if (ok) onPhoto(it) } }
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let(onPhoto) }
     var manual by remember { mutableStateOf("") }
     var history by remember { mutableStateOf(Store.history(c)) }
+    var picking by remember { mutableStateOf(false) }
+    var picked by remember { mutableStateOf(listOf<String>()) }
 
     Column(Modifier.fillMaxSize()) {
         Header("Машина по номеру", action = { IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, "Настройки", tint = Pal.Muted) } })
@@ -250,10 +255,25 @@ fun HomeScreen(onPhoto: (Uri) -> Unit, onPlate: (String) -> Unit, onSettings: ()
                     }
                 }
             }
-            if (history.isNotEmpty()) item { Text("Проверенные машины", color = Pal.Muted, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp)) }
+            if (history.isNotEmpty()) item {
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (picking) "Выбери 2–3 машины" else "Проверенные машины", color = Pal.Muted, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    if (history.size >= 2) TextButton(onClick = { picking = !picking; picked = emptyList() }) {
+                        Text(if (picking) "Отмена" else "⚖️ Сравнить", color = Pal.Accent)
+                    }
+                }
+                if (picking && picked.size >= 2) Button(onClick = { onCompare(picked) }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Сравнить выбранные (${picked.size})")
+                }
+            }
             items(history, key = { it.plate }) { h ->
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Pal.Card).clickable { onPlate(h.plate) }.padding(12.dp),
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (h.plate in picked) Pal.Card2 else Pal.Card)
+                    .clickable {
+                        if (!picking) onPlate(h.plate)
+                        else picked = if (h.plate in picked) picked - h.plate else if (picked.size < 3) picked + h.plate else picked
+                    }.padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically) {
+                    if (picking) Checkbox(h.plate in picked, null)
                     PlateBadge(h.plate, big = false)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
@@ -400,6 +420,7 @@ fun ResultScreen(plate: String, onBack: () -> Unit) {
             key(trTick) { CarDetails(r, price, priceBusy, priceErr, onPrice = { loadPrice(r) }) }
             if (r.car != null) {
                 IssuesCard(r)
+                NegotiateCard(r)
                 CostCard(r, price?.mid ?: 0)
                 LoanCard(price?.mid ?: 0)
             }
