@@ -56,9 +56,7 @@ object Ai {
                 call(c, SMART, sys, JSONArray().put(JSONObject().put("type", "text").put("text", info)), 2000, webSearch = false)
             else throw e
         }
-        val js = raw.substring(raw.lastIndexOf("{\"low\"").takeIf { it >= 0 } ?: raw.lastIndexOf('{').coerceAtLeast(0))
-            .let { it.substring(0, it.lastIndexOf('}') + 1) }
-        val j = try { JSONObject(js) } catch (e: Exception) { throw AiException("ИИ ответил не по формату, попробуй ещё раз") }
+        val j = json(raw, "{\"low\"")
         val src = j.optJSONArray("sources")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
         return Price(j.optLong("low"), j.optLong("high"), j.optLong("mid"), j.optString("note"), src)
     }
@@ -69,7 +67,7 @@ object Ai {
         val sys = """Переведи значения из израильской базы автомобилей с иврита на русский. Марки и модели пиши латиницей, как принято (Hyundai, BMW).
 Верни ТОЛЬКО JSON-объект {"иврит": "перевод", ...} без пояснений. Переводы короткие."""
         val raw = call(c, FAST, sys, JSONArray().put(JSONObject().put("type", "text").put("text", JSONArray(words).toString())), 800)
-        val j = JSONObject(raw.substring(raw.indexOf('{'), raw.lastIndexOf('}') + 1))
+        val j = json(raw)
         return j.keys().asSequence().associateWith { j.getString(it) }
     }
 
@@ -85,12 +83,53 @@ object Ai {
         return raw.lines().map { Plate.clean(it) }.filter { it.length == 7 || it.length == 8 }.distinct()
     }
 
-    /** Вытаскивает JSON-объект из ответа модели (берёт от первой «{» после маркера до последней «}»). */
+    /**
+     * Вытаскивает JSON-объект из ответа модели. Перебирает все «{», находит парную «}» с учётом строк,
+     * чинит переносы строк внутри строк и берёт последний объект, где есть нужный ключ.
+     */
     fun json(raw: String, marker: String = "{"): JSONObject {
-        val start = raw.lastIndexOf(marker).takeIf { it >= 0 && marker != "{" } ?: raw.indexOf('{')
-        val end = raw.lastIndexOf('}')
-        if (start < 0 || end <= start) throw AiException("ИИ ответил не по формату, попробуй ещё раз")
-        return try { JSONObject(raw.substring(start, end + 1)) } catch (e: Exception) { throw AiException("ИИ ответил не по формату, попробуй ещё раз") }
+        val key = Regex("\"(\\w+)\"").find(marker)?.groupValues?.get(1)
+        var best: JSONObject? = null
+        var i = raw.indexOf('{')
+        while (i >= 0) {
+            val end = matchBrace(raw, i)
+            if (end > i) {
+                val obj = parse(raw.substring(i, end + 1))
+                if (obj != null && (key == null || obj.has(key))) { best = obj; i = raw.indexOf('{', end + 1); continue }
+            }
+            i = raw.indexOf('{', i + 1)
+        }
+        return best ?: throw AiException("ИИ ответил не по формату, попробуй ещё раз")
+    }
+
+    private fun matchBrace(s: String, from: Int): Int {
+        var depth = 0; var inStr = false; var esc = false
+        for (k in from until s.length) {
+            val ch = s[k]
+            if (inStr) { if (esc) esc = false else if (ch == '\\') esc = true else if (ch == '"') inStr = false; continue }
+            when (ch) { '"' -> inStr = true; '{' -> depth++; '}' -> { depth--; if (depth == 0) return k } }
+        }
+        return -1
+    }
+
+    private fun parse(t: String): JSONObject? {
+        try { return JSONObject(t) } catch (_: Exception) {}
+        // переносы и табы внутри строк → \n, «умные» кавычки вокруг ключей → обычные
+        val sb = StringBuilder(); var inStr = false; var esc = false
+        for (ch in t) {
+            if (inStr) {
+                when {
+                    esc -> { sb.append(ch); esc = false }
+                    ch == '\\' -> { sb.append(ch); esc = true }
+                    ch == '"' -> { sb.append(ch); inStr = false }
+                    ch == '\n' -> sb.append("\\n")
+                    ch == '\r' -> {}
+                    ch == '\t' -> sb.append(' ')
+                    else -> sb.append(ch)
+                }
+            } else { if (ch == '"') inStr = true; sb.append(ch) }
+        }
+        return try { JSONObject(sb.toString()) } catch (_: Exception) { null }
     }
 
     fun text(t: String) = JSONObject().put("type", "text").put("text", t)
@@ -107,7 +146,7 @@ object Ai {
         call(c, SMART, system, content, maxTokens, webSearch = true)
     } catch (e: AiException) {
         if (e.message?.startsWith("ошибка 400") == true || e.message?.contains("search", true) == true || e.message?.contains("tool") == true)
-            call(c, SMART, system, content, maxTokens / 2, webSearch = false)
+            call(c, SMART, system, content, maxTokens, webSearch = false)
         else throw e
     }
 
@@ -156,7 +195,8 @@ object Ai {
             }
             val arr = JSONObject(resp).getJSONArray("content")
             val sb = StringBuilder()
-            for (i in 0 until arr.length()) arr.getJSONObject(i).let { if (it.optString("type") == "text") sb.append(it.getString("text")).append('\n') }
+            // с веб-поиском текст приходит кусками между цитатами — склеиваем без разделителей, иначе ломается JSON
+            for (i in 0 until arr.length()) arr.getJSONObject(i).let { if (it.optString("type") == "text") sb.append(it.getString("text")) }
             return sb.toString().trim()
         } catch (e: AiException) { throw e
         } catch (e: Exception) { throw AiException("нет связи: ${e.javaClass.simpleName}")

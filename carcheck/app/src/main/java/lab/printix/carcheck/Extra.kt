@@ -184,7 +184,7 @@ object ModelIssues {
 "issues":[{"title":"кратко","detail":"1–2 предложения: признаки и цена ремонта в Израиле примерно","severity":2 серьёзно / 1 средне / 0 мелочь,"check":"как проверить на осмотре"}],
 "checklist":["пункт осмотра", ...]}
 issues — 4–8 штук, от серьёзных к мелким. checklist — 10–15 коротких пунктов под эту машину (включая общие: VIN совпадает, следы покраски, тест-драйв на холодную)."""
-        val j = Ai.json(Ai.smartWithSearch(c, sys, JSONArray().put(Ai.text(info)), 5000), "{\"summary\"")
+        val j = Ai.json(Ai.smartWithSearch(c, sys, JSONArray().put(Ai.text(info)), 8000), "{\"summary\"")
         Store.putCached(c, key(r), j.toString())
         return parse(j)
     }
@@ -225,7 +225,7 @@ object OwnCost {
 Если есть веб-поиск — уточни текущую цену топлива и таблицу אגרת רישוי, не больше 3 запросов.
 Верни ТОЛЬКО JSON:
 {"lines":[{"name":"по-русски","per_month":число,"note":"как посчитал, коротко"}],"note":"1 предложение: что сильнее всего влияет и где можно сэкономить"}"""
-        val j = Ai.json(Ai.smartWithSearch(c, sys, JSONArray().put(Ai.text(info)), 4000), "{\"lines\"")
+        val j = Ai.json(Ai.smartWithSearch(c, sys, JSONArray().put(Ai.text(info)), 6000), "{\"lines\"")
         Store.putCached(c, key(c, r), j.toString())
         return parse(j)
     }
