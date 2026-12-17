@@ -37,6 +37,7 @@ object Live {
     val lastSaved = mutableStateOf<String?>(null)
     /** >0 — похоже, вышли из машины: поездка закончится в это время, если не поедем дальше. */
     val endsAt = mutableStateOf(0L)
+    val lastError = mutableStateOf<String?>(null)
     @Volatile var uiVisible = false
 }
 
@@ -46,6 +47,8 @@ class TripService : Service() {
         const val ACT_START = "start"    // начать поездку вручную
         const val ACT_STOP = "stop"      // закончить поездку
         const val ACT_OFF = "off"        // выключить всё
+        const val ACT_VEHICLE = "vehicle" // система: сел в машину
+        const val ACT_LEFT = "left"       // система: вышел из машины
         private const val CH = "trip"
         private const val NID = 7
 
@@ -140,6 +143,8 @@ class TripService : Service() {
             }
             ACT_OFF -> { endTrip(); stopAll(); return START_NOT_STICKY }
             ACT_AUTO -> { if (!recording) waitMode() }
+            ACT_VEHICLE -> { if (!recording) { manual = false; startTrip() } }
+            ACT_LEFT -> { if (!recording) waitMode() }  // конец поездки решают правила простоя
             else -> { // перезапуск системой
                 if (!Prefs.auto) { stopAll(); return START_NOT_STICKY }
                 if (!recording) waitMode()
@@ -178,8 +183,15 @@ class TripService : Service() {
                 PendingIntent.FLAG_IMMUTABLE)
             b.addAction(Notification.Action.Builder(null, "Закончить поездку", stop).build())
         }
-        if (Build.VERSION.SDK_INT >= 29) startForeground(NID, b.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
-        else startForeground(NID, b.build())
+        try {
+            if (Build.VERSION.SDK_INT >= 29) startForeground(NID, b.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+            else startForeground(NID, b.build())
+        } catch (e: Exception) {
+            // из фона без «геолокации всегда» Android не даст запустить запись
+            Live.lastError.value = "Android не дал начать запись в фоне. Нужна геолокация «Разрешить всегда»."
+            if (Build.VERSION.SDK_INT >= 29) try { startForeground(NID, b.build(), 0) } catch (_: Exception) {}
+            stopSelf()
+        }
     }
 
     // ---------- ожидание поездки ----------

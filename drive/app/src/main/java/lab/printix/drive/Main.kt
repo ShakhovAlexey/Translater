@@ -56,7 +56,10 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 33) need += Manifest.permission.POST_NOTIFICATIONS
         if (need.any { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED })
             askPerms.launch(need.toTypedArray())
-        else if (Prefs.auto && Live.mode.value == Live.Mode.OFF) TripService.send(this, TripService.ACT_AUTO)
+        else if (Prefs.auto) {
+            Motion.start(this)
+            if (Live.mode.value == Live.Mode.OFF) TripService.send(this, TripService.ACT_AUTO)
+        }
         Updater.check(this, quiet = true)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Bg, surface = CardBg,

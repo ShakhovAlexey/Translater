@@ -72,12 +72,20 @@ fun HomeScreen(go: (Screen) -> Unit) {
                             Toast.makeText(c, "Нужно разрешение на геолокацию", Toast.LENGTH_LONG).show(); return@Switch
                         }
                         auto = it; Prefs.auto = it
-                        if (it) { askBattery(c); TripService.send(c, TripService.ACT_AUTO) }
-                        else if (Live.mode.value == Live.Mode.WAITING) TripService.send(c, TripService.ACT_OFF)
+                        if (it) { Motion.start(c); TripService.send(c, TripService.ACT_AUTO) }
+                        else { Motion.stop(c); if (Live.mode.value == Live.Mode.WAITING) TripService.send(c, TripService.ACT_OFF) }
                     })
                 }
             }
         }
+        Live.lastError.value?.let { err ->
+            Spacer(Modifier.height(12.dp))
+            Card2(color = Color(0xFF5C1E22)) {
+                Text(err, color = Ink, fontSize = 14.sp)
+                TextButton({ Live.lastError.value = null }) { Text("Понятно", color = Accent) }
+            }
+        }
+        if (Prefs.auto && mode != Live.Mode.DRIVING) { Spacer(Modifier.height(12.dp)); AutoChecklist(onlyIfMissing = true) }
         Spacer(Modifier.height(16.dp))
         val trips = Store.trips.value
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -372,15 +380,7 @@ fun SettingsScreen(back: () -> Unit) {
                     Text("В списке найди «Лига водителей» и включи.", color = Muted, fontSize = 13.sp)
                 }
             }
-            Card2 {
-                Text("Чтобы автостарт работал на Xiaomi", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Text("1. Разреши работу без ограничений батареи (кнопка ниже).\n" +
-                     "2. Настройки → Приложения → Лига водителей → Автозапуск: включить.\n" +
-                     "3. Геолокация: «Разрешить всегда» или «Во время использования».",
-                    color = Muted, fontSize = 14.sp)
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton({ askBattery(c) }, Modifier.fillMaxWidth()) { Text("Без ограничений батареи", color = Accent) }
-            }
+            AutoChecklist(onlyIfMissing = false)
             Card2 {
                 Text("Как считается балл", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Text("Старт 100. Минус за долю времени с превышением, за сильные превышения (+20), резкие торможения " +
@@ -395,4 +395,59 @@ fun SettingsScreen(back: () -> Unit) {
             Spacer(Modifier.height(24.dp))
         }
     }
+}
+
+// ================= Проверка автостарта =================
+
+private data class Check(val title: String, val hint: String, val ok: Boolean?, val fix: () -> Unit)
+
+/** Что нужно включить, чтобы поездки начинались сами. ok = null — проверить нельзя (Xiaomi), только кнопка. */
+@Composable
+fun AutoChecklist(onlyIfMissing: Boolean) {
+    val c = LocalContext.current
+    val act = c as? android.app.Activity
+    var tick by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1500); tick++ } }
+    tick // перерисовка раз в 1,5 с — статусы меняются в настройках Android
+    val motion = Motion.hasPermission(c)
+    LaunchedEffect(motion) { if (motion && Prefs.auto) Motion.start(c) }
+    val checks = listOf(
+        Check("Геолокация «Разрешить всегда»", "Без этого Android не даёт начать запись, когда приложение закрыто.",
+            hasBackgroundLocation(c)) {
+            if (act != null && android.os.Build.VERSION.SDK_INT >= 29)
+                androidx.core.app.ActivityCompat.requestPermissions(act, arrayOf(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION), 11)
+        },
+        Check("Распознавание движения", "Android сам скажет приложению «сел в машину».", motion) {
+            if (act != null && android.os.Build.VERSION.SDK_INT >= 29)
+                androidx.core.app.ActivityCompat.requestPermissions(act, arrayOf(android.Manifest.permission.ACTIVITY_RECOGNITION), 12)
+        },
+        Check("Батарея без ограничений", "Иначе Xiaomi усыпляет приложение.", batteryFree(c)) { askBattery(c) },
+        Check("Автозапуск (Xiaomi)", "Найди «Лига водителей» и включи. Проверить это сам я не могу.", null) { openXiaomiAutostart(c) },
+    )
+    val missing = checks.any { it.ok == false }
+    if (onlyIfMissing && !missing) return
+    Card2 {
+        Text(if (missing) "⚠ Автостарт может не сработать" else "Автостарт: всё включено",
+            color = if (missing) Yellow else Green, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(6.dp))
+        checks.filter { !onlyIfMissing || it.ok != true }.forEach { ch ->
+            Row(Modifier.fillMaxWidth().clickable { ch.fix() }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(when (ch.ok) { true -> "✅"; false -> "❌"; null -> "👉" }, fontSize = 18.sp)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(ch.title, color = Ink, fontSize = 15.sp)
+                    Text(ch.hint, color = Muted, fontSize = 13.sp)
+                }
+                if (ch.ok != true) Text("Открыть ›", color = Accent, fontSize = 14.sp)
+            }
+        }
+    }
+}
+
+fun openXiaomiAutostart(c: android.content.Context) {
+    val tries = listOf(
+        android.content.Intent().setClassName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
+        android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${c.packageName}")),
+    )
+    for (i in tries) try { c.startActivity(i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)); return } catch (_: Exception) {}
 }
