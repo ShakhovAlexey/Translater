@@ -115,7 +115,22 @@ fun UpdateBanner() {
     when (val s = Updater.state.value) {
         is Updater.State.Available -> Banner("Есть новая версия: ${s.info.name}", "Обновить") { Updater.install(c, s.info) }
         is Updater.State.Downloading -> Banner("Скачиваю обновление… ${s.percent}%", null) {}
-        is Updater.State.Installing -> Banner("Устанавливаю…", null) {}
+        is Updater.State.Installing -> {
+            // если за 20 секунд ничего не произошло — дать нажать ещё раз или скачать вручную
+            var now by remember { mutableStateOf(System.currentTimeMillis()) }
+            LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); kotlinx.coroutines.delay(1000) } }
+            if (now - Updater.installStarted < 20_000) Banner("Устанавливаю…", null) {}
+            else Banner("Установка не началась", "Скачать") {
+                val url = Updater.lastInfo?.url ?: "https://github.com/ShakhovAlexey/Translater/releases"
+                c.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                Updater.state.value = Updater.State.Idle
+            }
+        }
+        is Updater.State.NeedConfirm -> Banner("Обновление скачано", "Установить") {
+            try { c.startActivity(s.intent) } catch (e: Exception) {
+                Updater.state.value = Updater.State.Error("не удалось открыть установщик")
+            }
+        }
         is Updater.State.UpToDate -> Banner("У тебя последняя версия", "OK") { Updater.state.value = Updater.State.Idle }
         is Updater.State.Error -> Banner("Обновление: ${s.msg}", "OK") { Updater.state.value = Updater.State.Idle }
         else -> {}

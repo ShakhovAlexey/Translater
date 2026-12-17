@@ -31,10 +31,14 @@ object Updater {
         data class Available(val info: Info) : State()
         data class Downloading(val info: Info, val percent: Int) : State()
         object Installing : State()
+        /** Android ждёт подтверждения — показать кнопку, окно откроется из приложения. */
+        data class NeedConfirm(val intent: Intent, val info: Info?) : State()
         data class Error(val msg: String) : State()
     }
 
     val state = mutableStateOf<State>(State.Idle)
+    @Volatile var lastInfo: Info? = null
+    @Volatile var installStarted = 0L
     private val io = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     fun currentCode(c: Context): Long {
@@ -93,6 +97,7 @@ object Updater {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             return
         }
+        lastInfo = info
         state.value = State.Downloading(info, 0)
         io.execute {
             try {
@@ -120,6 +125,7 @@ object Updater {
                     }
                     conn.disconnect()
                     state.value = State.Installing
+                    installStarted = System.currentTimeMillis()
                     val pi = PendingIntent.getBroadcast(app, 9, Intent(app, InstallReceiver::class.java),
                         PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
                     session.commit(pi.intentSender)
@@ -137,7 +143,10 @@ class InstallReceiver : BroadcastReceiver() {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 @Suppress("DEPRECATION")
                 val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
-                c.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                // из фона Xiaomi/Android окно не откроет — оставляем кнопку в приложении
+                Updater.state.value = Updater.State.NeedConfirm(confirm, Updater.lastInfo)
+                try { c.startActivity(confirm) } catch (_: Exception) {}
             }
             PackageInstaller.STATUS_SUCCESS -> Updater.state.value = Updater.State.Idle
             else -> {
