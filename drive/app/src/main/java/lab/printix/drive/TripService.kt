@@ -35,6 +35,8 @@ object Live {
     val score = mutableStateOf(100)
     val gpsOk = mutableStateOf(false)
     val lastSaved = mutableStateOf<String?>(null)
+    /** >0 — похоже, вышли из машины: поездка закончится в это время, если не поедем дальше. */
+    val endsAt = mutableStateOf(0L)
     @Volatile var uiVisible = false
 }
 
@@ -49,6 +51,11 @@ class TripService : Service() {
 
         /** Порог для балла фиксированный, чтобы баллы друзей были сравнимы. */
         const val SCORE_TOL = 5
+        /** Быстрее этого пешком не ходят: значит, едем. */
+        const val DRIVE_KMH = 12f
+        /** Сколько без езды, чтобы решить «вышел из машины», и сколько ещё ждать, вдруг это пробка. */
+        const val IDLE_MS = 120_000L
+        const val GRACE_MS = 180_000L
 
         fun send(c: Context, action: String) {
             val i = Intent(c, TripService::class.java).setAction(action)
@@ -70,7 +77,8 @@ class TripService : Service() {
     private var movingSec = 0.0
     private var overSec = 0.0
     private var knownSec = 0.0
-    private var lastMoving = 0L
+    private var lastMoving = 0L      // часы телефона: когда последний раз ехали быстрее DRIVE_KMH
+    private var lastMovingGps = 0L   // то же по времени GPS — для обрезки трека
     private var prev: Location? = null
     private var prevKmh = 0f
     private var prevBearing = Float.NaN
@@ -227,7 +235,7 @@ class TripService : Service() {
         tripStart = System.currentTimeMillis()
         pts.clear(); evs.clear(); cooldown.clear()
         km = 0.0; maxKmh = 0f; movingSec = 0.0; overSec = 0.0; knownSec = 0.0
-        lastMoving = tripStart; prev = null; prevKmh = 0f; prevBearing = Float.NaN; lastDv = 0.0; lastLat = 0.0
+        lastMoving = tripStart; lastMovingGps = tripStart; Live.endsAt.value = 0; prev = null; prevKmh = 0f; prevBearing = Float.NaN; lastDv = 0.0; lastLat = 0.0
         overStart = 0; overMax = 0f; overPt = null
         Live.km.value = 0.0; Live.events.value = 0; Live.score.value = 100; Live.kmh.value = 0f; Live.limit.value = 0
     }
@@ -255,7 +263,8 @@ class TripService : Service() {
         pts.add(pt)
 
         if (p != null && kmh > 3) km += l.distanceTo(p) / 1000.0
-        if (kmh > 5) { movingSec += dt; lastMoving = now }
+        if (kmh > 5) movingSec += dt
+        if (kmh > DRIVE_KMH) { lastMoving = now; lastMovingGps = l.time; Live.endsAt.value = 0 }
         maxKmh = max(maxKmh, kmh)
 
         // --- скорость и ограничение ---
@@ -301,12 +310,32 @@ class TripService : Service() {
             foreground("${kmh.toInt()} км/ч" + (if (limit > 0) " · лимит $limit" else "") + " · ${"%.1f".format(km)} км")
         }
 
-        // --- конец поездки: стоим 3 минуты (или 10 минут, если начинали вручную) ---
+        // --- конец поездки: 2 минуты не ехали (стоим или идём пешком) → ждём ещё 3 минуты, вдруг пробка ---
         val idle = now - lastMoving
-        if (idle > (if (manual) 600_000 else 180_000)) {
+        if (idle > IDLE_MS) Live.endsAt.value = lastMoving + IDLE_MS + GRACE_MS
+        if (idle > IDLE_MS + GRACE_MS) {
             endTrip()
             if (Prefs.auto) waitMode() else stopAll()
         }
+    }
+
+    /** После поездки: балл и кнопка «Я был пассажиром». */
+    private fun notifySaved(t: Trip) {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("done", "Итог поездки", NotificationManager.IMPORTANCE_DEFAULT))
+        val open = PendingIntent.getActivity(this, 2, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val pass = PendingIntent.getBroadcast(this, 3,
+            Intent(this, PassengerReceiver::class.java).putExtra("id", t.id),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = Notification.Builder(this, "done")
+            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setContentTitle("Поездка: балл ${t.score}")
+            .setContentText("${"%.1f".format(t.km)} км · ${t.events.size} событий. Ты был за рулём?")
+            .setContentIntent(open).setAutoCancel(true)
+            .addAction(Notification.Action.Builder(null, "Я был пассажиром", pass).build())
+            .build()
+        nm.notify(PassengerReceiver.NID, n)
     }
 
     private fun closeOver(t: Long) {
@@ -330,17 +359,38 @@ class TripService : Service() {
         recording = false
         lm.removeUpdates(gps)
         prev?.let { closeOver(it.time) }
-        // отрезаем стоянку в конце
-        val cut = lastMoving + 15_000
+        Live.endsAt.value = 0
+        // отрезаем стоянку и ходьбу в конце
+        val cut = lastMovingGps + 15_000
         val track = pts.filter { it.t <= cut }
+        km = 0.0; maxKmh = 0f
+        for (k in 1 until track.size) {
+            val a = track[k - 1]; val b = track[k]
+            if (b.kmh > 3) km += Geo.dist(a.lat, a.lon, b.lat, b.lon) / 1000.0
+            maxKmh = max(maxKmh, b.kmh)
+        }
+        evs.removeAll { it.t > cut }
         if (km >= 0.5 && track.size > 30) {
             val end = track.last().t
             val t = Trip(tripStart.toString(), track.first().t, end, km, maxKmh, movingSec.toInt(), overSec.toInt(),
                 knownSec.toInt(), evs.toList(), Score.of(km, movingSec.toInt(), overSec.toInt(), knownSec.toInt(), evs))
             Store.save(t, track)
             Live.lastSaved.value = t.id
+            notifySaved(t)
         }
         Live.mode.value = Live.Mode.WAITING
         Live.kmh.value = 0f
+    }
+}
+
+/** Кнопка «Я был пассажиром» в уведомлении после поездки. */
+class PassengerReceiver : BroadcastReceiver() {
+    companion object { const val NID = 8 }
+    override fun onReceive(c: Context, i: Intent) {
+        val id = i.getStringExtra("id") ?: return
+        Prefs.init(c); Store.init(c)
+        Store.setPassenger(id, true)
+        c.getSystemService(NotificationManager::class.java).cancel(NID)
+        android.widget.Toast.makeText(c, "Отмечено: ты был пассажиром", android.widget.Toast.LENGTH_SHORT).show()
     }
 }

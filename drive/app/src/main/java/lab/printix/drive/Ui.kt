@@ -132,6 +132,18 @@ private fun DriveCard() {
         }
         if (!Live.gpsOk.value) Text("Слабый GPS…", color = Color.White, fontSize = 13.sp)
     }
+    val endsAt = Live.endsAt.value
+    if (endsAt > 0) {
+        var now by remember { mutableStateOf(System.currentTimeMillis()) }
+        LaunchedEffect(endsAt) { while (true) { now = System.currentTimeMillis(); kotlinx.coroutines.delay(1000) } }
+        val left = ((endsAt - now) / 1000).coerceAtLeast(0)
+        Spacer(Modifier.height(12.dp))
+        Card2 {
+            Text("Похоже, ты вышел из машины", color = Ink, fontWeight = FontWeight.Bold)
+            Text("Поездка сохранится сама через ${left / 60}:${"%02d".format(left % 60)}. Если это пробка и поедешь дальше — запись продолжится.",
+                color = Muted, fontSize = 14.sp)
+        }
+    }
     Spacer(Modifier.height(12.dp))
     BigButton("■ Закончить поездку", color = Line) { TripService.send(c, TripService.ACT_STOP) }
     Spacer(Modifier.height(4.dp))
