@@ -53,6 +53,11 @@ fun HomeScreen(go: (Screen) -> Unit) {
                 Spacer(Modifier.height(4.dp))
                 Text(if (mode == Live.Mode.WAITING) "Как только поедешь быстрее 15 км/ч, запись начнётся сама."
                      else "Включи автостарт или начни поездку вручную.", color = Muted, fontSize = 14.sp)
+                if (!PhoneUse.hasAccess(c)) {
+                    Spacer(Modifier.height(6.dp))
+                    Text("⚠ Телефон в руках сейчас почти не ловится — дай доступ в ⚙ Настройках.", color = Yellow, fontSize = 13.sp,
+                        modifier = Modifier.clickable { go(Screen.Settings) })
+                }
                 Spacer(Modifier.height(12.dp))
                 BigButton("▶ Начать поездку") {
                     if (!hasLocation(c)) Toast.makeText(c, "Нужно разрешение на геолокацию", Toast.LENGTH_LONG).show()
@@ -351,6 +356,21 @@ fun SettingsScreen(back: () -> Unit) {
                     }
                 }
                 Text("Нажимай, когда стоишь в этом месте.", color = Muted, fontSize = 13.sp)
+            }
+            Card2 {
+                Text("Телефон в руках", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                var access by remember { mutableStateOf(PhoneUse.hasAccess(c)) }
+                LaunchedEffect(Unit) { while (true) { access = PhoneUse.hasAccess(c); kotlinx.coroutines.delay(1500) } }
+                Text(if (access) "✅ Включено. Считается, если на ходу больше 4 секунд открыто любое приложение, кроме навигатора (Waze, Google Карты) и звонка."
+                     else "Чтобы приложение видело, что ты листаешь телефон в дороге, дай «Доступ к истории использования». Без него считается только разблокировка на ходу.",
+                    color = Muted, fontSize = 14.sp)
+                if (!access) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton({
+                        try { c.startActivity(android.content.Intent(android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS)) } catch (_: Exception) {}
+                    }, Modifier.fillMaxWidth()) { Text("Дать доступ", color = Accent) }
+                    Text("В списке найди «Лига водителей» и включи.", color = Muted, fontSize = 13.sp)
+                }
             }
             Card2 {
                 Text("Чтобы автостарт работал на Xiaomi", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)

@@ -94,6 +94,7 @@ class TripService : Service() {
     private var probeUntil = 0L
     private var lastNet: Location? = null
     private var lastNotif = 0L
+    private var phoneSec = 0.0   // сколько секунд подряд смотрит в телефон на ходу
 
     private val gps = object : LocationListener {
         override fun onLocationChanged(l: Location) = onGps(l)
@@ -237,6 +238,7 @@ class TripService : Service() {
         km = 0.0; maxKmh = 0f; movingSec = 0.0; overSec = 0.0; knownSec = 0.0
         lastMoving = tripStart; lastMovingGps = tripStart; Live.endsAt.value = 0; prev = null; prevKmh = 0f; prevBearing = Float.NaN; lastDv = 0.0; lastLat = 0.0
         overStart = 0; overMax = 0f; overPt = null
+        phoneSec = 0.0; PhoneUse.reset()
         Live.km.value = 0.0; Live.events.value = 0; Live.score.value = 100; Live.kmh.value = 0f; Live.limit.value = 0
     }
 
@@ -300,6 +302,12 @@ class TripService : Service() {
                 lastLat = lat
             } else lastLat = 0.0
         }
+
+        // --- телефон в руках: 4 секунды подряд в приложении (кроме навигатора и звонка) на скорости > 15 ---
+        if (kmh > 15f && PhoneUse.usingNow(this) == true) {
+            phoneSec += dt
+            if (phoneSec >= 4) event(EvType.PHONE, l.time, l.latitude, l.longitude, phoneSec.toFloat(), 30_000)
+        } else phoneSec = 0.0
 
         prev = l; prevKmh = kmh; prevBearing = bearing
         Live.kmh.value = kmh; Live.limit.value = limit; Live.km.value = km
