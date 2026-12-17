@@ -136,6 +136,11 @@ fun LeviAutoButton(plate: String) {
     } else {
         Button(onClick = { Levi.auto(c, plate)?.let { Toast.makeText(c, it, Toast.LENGTH_LONG).show() } },
             modifier = Modifier.fillMaxWidth()) { Text("⚡ Узнать цену Леви Ицхака") }
+        if (android.os.Build.MANUFACTURER.equals("Xiaomi", true) || android.os.Build.BRAND.lowercase() in listOf("xiaomi", "redmi", "poco")) {
+            Text("Xiaomi: чтобы работало «за заставкой» и возвращало сюда, включи разрешение «Отображать всплывающие окна при работе в фоне».",
+                color = Pal.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+            TextButton(onClick = { openMiuiPermissions(c) }) { Text("Открыть разрешения Xiaomi", color = Pal.Accent) }
+        }
     }
     if (status.isNotBlank()) Text(status, color = if (status.startsWith("Не получилось")) Pal.Bad else Pal.Muted, fontSize = 13.sp,
         modifier = Modifier.padding(top = 6.dp))
@@ -147,4 +152,16 @@ fun LeviAutoButton(plate: String) {
             c.startActivity(Intent.createChooser(i, "Отправить отчёт").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }) { Text("Отправить отчёт для Claude", color = Pal.Accent) }
     }
+}
+
+/** Экран «Другие разрешения» Xiaomi (там «всплывающие окна в фоне»); если не открылся — «О приложении». */
+fun openMiuiPermissions(c: android.content.Context) {
+    val tries = listOf(
+        Intent("miui.intent.action.APP_PERM_EDITOR").setClassName("com.miui.securitycenter", "com.miui.permcenter.permissions.PermissionsEditorActivity")
+            .putExtra("extra_pkgname", c.packageName),
+        Intent("miui.intent.action.APP_PERM_EDITOR").setClassName("com.miui.securitycenter", "com.miui.permcenter.permissions.AppPermissionsEditorActivity")
+            .putExtra("extra_pkgname", c.packageName),
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + c.packageName)),
+    )
+    for (i in tries) { try { c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return } catch (_: Exception) {} }
 }

@@ -25,6 +25,11 @@ class LeviService : AccessibilityService() {
     private var cover: android.view.View? = null
 
     /** Заставка поверх приложения Леви Ицхака: оно работает под ней, человек видит только «Узнаю цену…». */
+    override fun onServiceConnected() { super.onServiceConnected(); instance = this }
+    override fun onUnbind(intent: Intent?): Boolean { instance = null; return super.onUnbind(intent) }
+
+    fun showCoverNow(plate: String) = h.post { showCover(plate) }
+
     private fun showCover(plate: String) {
         if (cover != null) return
         val wm = getSystemService(WINDOW_SERVICE) as android.view.WindowManager
@@ -149,10 +154,22 @@ class LeviService : AccessibilityService() {
     private fun finish(job: LeviJob.Job, price: Long?, err: String?) {
         LeviJob.current = null
         hideCover()
+        try {
+            File(filesDir, "levi_dump.txt").appendText("\n===== " + java.text.SimpleDateFormat("HH:mm:ss").format(java.util.Date()) +
+                " ИТОГ: " + (if (price != null) "цена $price сохранена для ${job.plate}" else "ошибка: $err") + "\n")
+        } catch (_: Exception) {}
         LeviJob.status.value = if (price != null) "Леви Ицхак: ${price.sp()} ₪" else "Не получилось: $err"
         Toast.makeText(this, LeviJob.status.value, Toast.LENGTH_LONG).show()
-        startActivity(Intent(this, MainActivity::class.java).putExtra("levi_plate", job.plate)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        val back = Intent(this, MainActivity::class.java).putExtra("levi_plate", job.plate)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        try { startActivity(back) } catch (_: Exception) {}
+        // запасной путь возврата: через PendingIntent (Xiaomi иногда пропускает его, когда блокирует обычный запуск)
+        h.postDelayed({
+            try {
+                android.app.PendingIntent.getActivity(this, 7, back,
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE).send()
+            } catch (_: Exception) {}
+        }, 400)
     }
 
     // ---------- помощники ----------
@@ -207,6 +224,7 @@ class LeviService : AccessibilityService() {
     }
 
     companion object {
+        @Volatile var instance: LeviService? = null
         val PLATE_WORDS = listOf("רישוי", "מספר", "לוחית", "plate", "license", "licence", "car_number", "carnumber", "number")
         val SEARCH = listOf("אתר", "חפש", "בדוק", "הצג מחיר", "search", "submit")
         val NEVER = listOf("אחרונים", "recent", "פרטי רכב", "cardna", "מימון", "ליסינג", "פרסומ", "advert")

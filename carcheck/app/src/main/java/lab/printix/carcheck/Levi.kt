@@ -55,6 +55,7 @@ object Levi {
         LeviJob.status.value = "Узнаю цену в Леви Ицхаке…"
         copy(c, plate)
         val i = c.packageManager.getLaunchIntentForPackage(p) ?: return "Не удалось открыть приложение"
+        LeviService.instance?.showCoverNow(plate) // заставка до того, как появится Леви Ицхак
         c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         return null
     }
