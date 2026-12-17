@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">Дела за баллы</string>
+    <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:statusBarColor">@color/bg</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+    <color name="bg">#F6F3FF</color>
+    <color name="accent">#6C4CF1</color>
+</resources>

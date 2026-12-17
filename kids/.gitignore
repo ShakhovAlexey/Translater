@@ -1,0 +1,7 @@
+build/
+.gradle/
+local.properties
+keys/
+*.apk
+.kotlin/
+app/src/main/assets/google-services.json.bak
