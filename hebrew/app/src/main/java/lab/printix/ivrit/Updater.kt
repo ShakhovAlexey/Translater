@@ -37,6 +37,37 @@ object Updater {
     val state = mutableStateOf<State>(State.Idle)
     private val io = java.util.concurrent.Executors.newSingleThreadExecutor()
 
+    /** Открытый экран приложения: окно установки можно открыть только с него (Xiaomi блокирует из фона). */
+    @Volatile var activity: java.lang.ref.WeakReference<android.app.Activity>? = null
+    @Volatile var pendingConfirm: Intent? = null
+    private var hooked = false
+
+    private fun hook(c: Context) {
+        if (hooked) return
+        hooked = true
+        (c.applicationContext as android.app.Application).registerActivityLifecycleCallbacks(
+            object : android.app.Application.ActivityLifecycleCallbacks {
+                override fun onActivityResumed(a: android.app.Activity) {
+                    activity = java.lang.ref.WeakReference(a)
+                    pendingConfirm?.let { pendingConfirm = null; try { a.startActivity(it) } catch (_: Exception) {} }
+                }
+                override fun onActivityPaused(a: android.app.Activity) { if (activity?.get() === a) activity = null }
+                override fun onActivityCreated(a: android.app.Activity, b: android.os.Bundle?) {}
+                override fun onActivityStarted(a: android.app.Activity) {}
+                override fun onActivityStopped(a: android.app.Activity) {}
+                override fun onActivitySaveInstanceState(a: android.app.Activity, b: android.os.Bundle) {}
+                override fun onActivityDestroyed(a: android.app.Activity) {}
+            })
+        if (c is android.app.Activity) activity = java.lang.ref.WeakReference(c)
+    }
+
+    /** Показать окно подтверждения установки с открытого экрана, а если его нет — при следующем открытии. */
+    fun confirm(i: Intent) {
+        val a = activity?.get()
+        if (a != null) a.runOnUiThread { try { a.startActivity(i) } catch (_: Exception) { pendingConfirm = i } }
+        else pendingConfirm = i
+    }
+
     fun currentCode(c: Context): Long {
         val pi = c.packageManager.getPackageInfo(c.packageName, 0)
         return if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode else @Suppress("DEPRECATION") pi.versionCode.toLong()
@@ -46,6 +77,7 @@ object Updater {
 
     /** Checks GitHub in the background and updates [state]. */
     fun check(c: Context, quiet: Boolean = false) {
+        hook(c)
         val s = state.value
         if (s is State.Checking || s is State.Downloading || s is State.Installing) return
         if (!quiet) state.value = State.Checking
@@ -137,7 +169,8 @@ class InstallReceiver : BroadcastReceiver() {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 @Suppress("DEPRECATION")
                 val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
-                c.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                Updater.confirm(confirm)
             }
             PackageInstaller.STATUS_SUCCESS -> Updater.state.value = Updater.State.Idle
             else -> {
