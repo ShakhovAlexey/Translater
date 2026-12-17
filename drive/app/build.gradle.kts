@@ -47,4 +47,5 @@ dependencies {
     implementation("org.osmdroid:osmdroid-android:6.1.20")
     // «Сел в машину» от системы — для автостарта
     implementation("com.google.android.gms:play-services-location:21.3.0")
+    implementation("androidx.fragment:fragment-ktx:1.8.5")
 }
