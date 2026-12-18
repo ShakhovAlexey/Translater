@@ -2,6 +2,8 @@ package lab.printix.carcheck
 
 import android.content.Context
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,11 +27,17 @@ import java.net.URL
 /** Сводка по всему рынку Израиля (реестр Минтранса), собирается раз в месяц на GitHub. */
 class IsraelData(val generated: String, val total: Int, val brands: Map<String, Map<Int, Int>>,
                  val scrap: Map<String, Map<Int, Int>>, val fuel: Map<Int, Map<String, Int>>,
-                 val models: List<ModelStat> = emptyList(), val kmAll: List<Int> = emptyList(), val survYears: IntRange = 0..0)
+                 val models: List<ModelStat> = emptyList(), val kmAll: List<Int> = emptyList(), val survYears: IntRange = 0..0,
+                 val newPrice: Map<Int, Int> = emptyMap(), val top: Map<Int, List<Pair<String, Int>>> = emptyMap()) {
+    val byKey by lazy { models.associateBy { it.brand + "|" + it.key } }
+    fun title(key: String) = byKey[key]?.title ?: key.replace("|", " ")
+}
 
 /** Модель по всему реестру: пробег в год (10/25/50/75/90-й перцентили) и сколько машин 12–18 лет ещё на дорогах. */
 class ModelStat(val brand: String, val key: String, val name: String, val cds: Set<Int>, val onRoad: Int,
-                val km: List<Int>?, val kmN: Int, val alive: Int, val dead: Int) {
+                val km: List<Int>?, val kmN: Int, val alive: Int, val dead: Int,
+                val leased: Int = 0, val owned: Int = 0, val price: Map<Int, Pair<Int, Int>> = emptyMap()) {
+    val leaseShare get() = if (owned > 0) leased * 100.0 / owned else null
     val title get() = if (name.uppercase().startsWith(brand.uppercase())) name else "$brand $name"
     val survival get() = if (alive + dead > 0) alive * 100.0 / (alive + dead) else null
     /** Какой доле таких машин пробег меньше, чем [perYear] (0..100). */
@@ -107,7 +115,9 @@ object Israel {
             val m = mo.getJSONObject(k); val km = m.optJSONArray("km"); val sv = m.optJSONArray("surv"); val cd = m.optJSONArray("cd")
             ModelStat(k.substringBefore('|'), k.substringAfter('|'), m.optString("name", k.substringAfter('|')),
                 (0 until (cd?.length() ?: 0)).map { cd!!.getInt(it) }.toSet(), m.optInt("n"),
-                km?.let { a -> (0 until a.length()).map { a.getInt(it) } }, m.optInt("kn"), sv?.optInt(0) ?: 0, sv?.optInt(1) ?: 0)
+                km?.let { a -> (0 until a.length()).map { a.getInt(it) } }, m.optInt("kn"), sv?.optInt(0) ?: 0, sv?.optInt(1) ?: 0,
+                m.optJSONArray("lease")?.optInt(0) ?: 0, m.optJSONArray("lease")?.optInt(1) ?: 0,
+                m.optJSONObject("price")?.let { o -> o.keys().asSequence().associate { y -> y.toInt() to o.getJSONArray(y).let { it.getInt(0) to it.getInt(1) } } } ?: emptyMap())
         }.toList()
         val ka = j.optJSONArray("km_all"); val sy = j.optJSONArray("surv_years")
         return IsraelData(j.optString("generated"), j.optInt("total_active"),
@@ -115,7 +125,10 @@ object Israel {
             s.keys().asSequence().associateWith { yearMap(s.getJSONObject(it)) },
             f.keys().asSequence().associate { y -> y.toInt() to f.getJSONObject(y).let { o -> o.keys().asSequence().associateWith { o.getInt(it) } } },
             models, ka?.let { a -> (0 until a.length()).map { a.getInt(it) } } ?: emptyList(),
-            sy?.let { it.getInt(0)..it.getInt(1) } ?: 0..0)
+            sy?.let { it.getInt(0)..it.getInt(1) } ?: 0..0,
+            j.optJSONObject("newprice")?.let { o -> o.keys().asSequence().associate { it.toInt() to o.getInt(it) } } ?: emptyMap(),
+            j.optJSONObject("top")?.let { o -> o.keys().asSequence().associate { y -> y.toInt() to o.getJSONArray(y).let { a ->
+                (0 until a.length()).map { a.getJSONArray(it).let { e -> e.getString(0) to e.getInt(1) } } } } } ?: emptyMap())
     }
 }
 
@@ -212,6 +225,99 @@ fun IsraelTab() {
         ModelSurvivalCard(x)
         ModelKmCard(x)
     }
+    if (x.top.isNotEmpty()) TopModelsCard(x)
+    if (x.newPrice.isNotEmpty()) NewPriceCard(x)
+    if (x.models.any { it.owned >= 300 }) LeaseCard(x)
+}
+
+@Composable
+private fun Chips(items: List<String>, sel: Int, onSel: (Int) -> Unit) {
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        items.forEachIndexed { i, t ->
+            Text(t, color = if (sel == i) Color(0xFF1A1400) else Pal.Text, fontSize = 12.sp, maxLines = 1, softWrap = false,
+                modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(if (sel == i) Pal.Accent else Pal.Card2)
+                    .clickable { onSel(i) }.padding(horizontal = 10.dp, vertical = 6.dp))
+        }
+    }
+}
+
+@Composable
+private fun TopModelsCard(x: IsraelData) {
+    val years = x.top.keys.sortedDescending().drop(1).take(15)   // текущий год ещё не закончился
+    var sel by remember { mutableIntStateOf(0) }
+    Card {
+        SectionTitle("Самые частые модели по году выпуска")
+        Chips(years.map { "$it" }, sel) { sel = it }
+        val y = years.getOrNull(sel) ?: return@Card
+        val list = x.top[y] ?: emptyList()
+        val total = x.brands.values.sumOf { it[y] ?: 0 }.coerceAtLeast(1)
+        val max = (list.maxOfOrNull { it.second } ?: 1).coerceAtLeast(1)
+        list.forEachIndexed { i, (k, n) ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("${i + 1}. ${x.title(k)}", color = Israel.ORIGIN_COLOR[Israel.origin(k.substringBefore('|'))] ?: Pal.Text,
+                    fontSize = 13.sp, maxLines = 1, modifier = Modifier.width(160.dp))
+                Box(Modifier.weight(1f).height(10.dp)) {
+                    Box(Modifier.fillMaxWidth(n.toFloat() / max).fillMaxHeight().clip(RoundedCornerShape(5.dp)).background(Pal.Accent.copy(alpha = 0.8f)))
+                }
+                Text("%.1f%%".format(n * 100.0 / total), color = Pal.Text, fontSize = 13.sp, modifier = Modifier.width(52.dp).padding(start = 6.dp))
+            }
+        }
+        Text("Доля среди всех машин $y года выпуска, которые сейчас на дорогах. Цвет — страна марки.", color = Pal.Muted, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun NewPriceCard(x: IsraelData) {
+    val years = x.newPrice.keys.sorted()
+    Card {
+        SectionTitle("Сколько стоит новая машина")
+        val max = (x.newPrice.values.maxOrNull() ?: 1).coerceAtLeast(1)
+        Row(Modifier.fillMaxWidth().height(110.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.Bottom) {
+            years.forEach { y ->
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.fillMaxWidth().height((92f * x.newPrice[y]!! / max).dp).clip(RoundedCornerShape(2.dp)).background(Pal.Accent))
+                    Text(if (y % 5 == 0) "${y % 100}".padStart(2, '0') else "", color = Pal.Muted, fontSize = 9.sp)
+                }
+            }
+        }
+        fun at(y: Int) = x.newPrice[y]
+        val last = years.last(); val y10 = years.firstOrNull { it >= last - 10 } ?: years.first()
+        Text("Типичная новая машина (середина по проданным): ${at(years.first())!!.sp()} ₪ в ${years.first()}, " +
+            "${at(y10)!!.sp()} ₪ в $y10, ${at(last)!!.sp()} ₪ в $last.", color = Pal.Text, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
+        Text("Это цены импортёров по прайсу Минтранса, без скидок. Растут и сами цены, и уровень машин: сейчас покупают больше кроссоверов и электро.",
+            color = Pal.Muted, fontSize = 12.sp)
+
+        SectionTitle("Базовая комплектация популярных моделей")
+        val pop = x.models.filter { it.price.size >= 4 }.sortedByDescending { it.onRoad }.take(12)
+        pop.forEach { m ->
+            val ys = m.price.keys.sorted(); val a = ys.firstOrNull { it >= ys.last() - 10 } ?: ys.first(); val b = ys.last()
+            val pa = m.price[a]!!.first; val pb = m.price[b]!!.first
+            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(m.title, color = Pal.Text, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                Text("$a: ${(pa / 1000)}т → $b: ${(pb / 1000)}т", color = Pal.Muted, fontSize = 12.sp)
+                Text(" %+.0f%%".format((pb - pa) * 100.0 / pa), color = if (pb > pa) Pal.Warn else Pal.Ok, fontSize = 13.sp,
+                    modifier = Modifier.width(52.dp))
+            }
+        }
+        Text("Самая дешёвая комплектация, в тысячах ₪.", color = Pal.Muted, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun LeaseCard(x: IsraelData) {
+    var mode by remember { mutableIntStateOf(0) }
+    Card {
+        SectionTitle("Из лизинга и проката")
+        val list0 = x.models.filter { it.owned >= 1000 }
+        val all = list0.sumOf { it.leased } * 100.0 / list0.sumOf { it.owned }.coerceAtLeast(1)
+        Text("Какая доля машин модели начала жизнь в лизинге или прокате (в реестре это одно — החכר). В среднем — ${"%.0f".format(all)}%.",
+            color = Pal.Text, fontSize = 14.sp)
+        Chips(listOf("Чаще всего", "Реже всего", "Популярные"), mode) { mode = it }
+        val list = when (mode) { 0 -> list0.sortedByDescending { it.leaseShare }; 1 -> list0.sortedBy { it.leaseShare }; else -> list0.sortedByDescending { it.onRoad } }.take(15)
+        list.forEach { m -> SurvRow(m.title, m.leaseShare ?: 0.0, lease = true) }
+        Text("По частным машинам с историей владельцев (с 2017 года). Бывшая лизинговая — не обязательно плохо: обслуживалась у дилера, но часто много ездила.",
+            color = Pal.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+    }
 }
 
 @Composable
@@ -232,12 +338,12 @@ private fun ModelSurvivalCard(x: IsraelData) {
 }
 
 @Composable
-private fun SurvRow(name: String, p: Double) {
+private fun SurvRow(name: String, p: Double, lease: Boolean = false) {
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(name, color = Pal.Text, fontSize = 13.sp, maxLines = 1, modifier = Modifier.width(150.dp))
         Box(Modifier.weight(1f).height(10.dp).clip(RoundedCornerShape(5.dp)).background(Pal.Card2)) {
             Box(Modifier.fillMaxWidth((p / 100).toFloat()).fillMaxHeight().clip(RoundedCornerShape(5.dp))
-                .background(if (p >= 80) Pal.Ok else if (p >= 60) Pal.Warn else Pal.Bad))
+                .background(if (lease) Pal.Accent.copy(alpha = 0.8f) else if (p >= 80) Pal.Ok else if (p >= 60) Pal.Warn else Pal.Bad))
         }
         Text("%.0f%%".format(p), color = Pal.Text, fontSize = 13.sp, modifier = Modifier.width(48.dp).padding(start = 6.dp))
     }
@@ -304,6 +410,7 @@ fun ModelMarketNote(r: Gov.Report, km: Int?, years: Double?) {
 
 @Composable
 fun ModelSurvivalNote(r: Gov.Report) {
+    ModelLeaseNote(r)
     val c = LocalContext.current
     val d = Israel.cached(c) ?: return
     val m = Israel.model(d, r) ?: return
@@ -313,6 +420,16 @@ fun ModelSurvivalNote(r: Gov.Report) {
     Text("Живучесть: из ${m.title} ${d.survYears.first}–${d.survYears.last} годов выпуска на дорогах ${"%.0f".format(p)}% " +
         "(место $rank из $total моделей).", color = if (p >= 80) Pal.Ok else if (p >= 60) Pal.Text else Pal.Warn, fontSize = 13.sp,
         modifier = Modifier.padding(top = 6.dp))
+}
+
+@Composable
+fun ModelLeaseNote(r: Gov.Report) {
+    val c = LocalContext.current
+    val d = Israel.cached(c) ?: return
+    val m = Israel.model(d, r) ?: return
+    val p = m.leaseShare?.takeIf { m.owned >= 300 } ?: return
+    Text("Из лизинга/проката начали ${"%.0f".format(p)}% таких машин" + when { p >= 40 -> " — много, бывших лизинговых на рынке полно."; p <= 10 -> " — их покупают в основном частники."; else -> "." },
+        color = Pal.Text, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
 }
 
 /** Столбики по годам, каждый разбит на доли (100%). */

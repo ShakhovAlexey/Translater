@@ -7,13 +7,17 @@
   brands  — сколько машин каждой марки на дорогах по году выпуска (частные и коммерческие до 3,5 т);
   fuel    — бензин / гибрид / электро / дизель / газ по году выпуска;
   scrap   — сколько машин каждой марки и года выпуска уже снято с дороги навсегда (для «кто живёт дольше»);
-  models  — по моделям: пробег в год по последнему техосмотру (перцентили) и доля машин 12–18 лет, ещё живых.
+  top     — 10 самых частых моделей каждого года выпуска;
+  newprice — типичная цена новой машины по годам (взвешено по числу машин) и цены по моделям;
+  models  — по моделям: доля начавших в лизинге/прокате (החכר), пробег в год по последнему техосмотру (перцентили) и доля машин 12–18 лет, ещё живых.
 """
 import json, re, time, urllib.parse, urllib.request, datetime, collections, sys
 
 API = "https://data.gov.il/api/3/action/datastore_search"
 ACTIVE = "053cea08-09bc-40ec-8f7a-156f0677aff3"
 CANCELLED = "851ecab1-0622-4dbe-a6c7-f950cf82abf9"
+OWNERS = "bb2355dc-9ec7-4f06-9c3f-3344672171da"    # история владельцев частных машин (с 2017)
+PRICES = "39f455bf-6db0-4926-859d-017f34eacbcb"    # цены импортёров на новые машины, с 1996
 HISTORY = "56063a99-8a3e-4ff4-912e-5966c0279bad"   # пробег на последнем тесте + дата первой регистрации
 
 # марка (начало названия производителя в реестре) → латиница; страну сборки отбрасываем
@@ -108,6 +112,9 @@ def main():
     model_ids, model_names, model_cds = {}, [], []                    # "Brand|KINUY" -> idx
     on_road = collections.Counter()                                   # idx -> n на дорогах
     alive_old = collections.Counter()                                 # idx -> n машин 12–18 лет на дорогах
+    combo_n = collections.Counter()                                   # (tozeret_cd, degem_cd, год) -> машин на дорогах
+    combo_m = {}                                                      # (tozeret_cd, degem_cd, год) -> idx модели
+    model_year = collections.defaultdict(collections.Counter)         # год -> idx -> n
     names = collections.defaultdict(collections.Counter)            # idx -> написание -> n
     plates = {}                                                       # номер -> idx * 100000 + день теста
     d0 = datetime.date(1990, 1, 1).toordinal()
@@ -119,7 +126,7 @@ def main():
         if cd: model_cds[i].add(cd)
         return i
 
-    for r in fetch(ACTIVE, "mispar_rechev,tozeret_cd,tozeret_nm,kinuy_mishari,shnat_yitzur,sug_delek_nm,sug_degem,mivchan_acharon_dt"):
+    for r in fetch(ACTIVE, "mispar_rechev,tozeret_cd,degem_cd,tozeret_nm,kinuy_mishari,shnat_yitzur,sug_delek_nm,sug_degem,mivchan_acharon_dt"):
         y = r.get("shnat_yitzur") or 0
         if y < y0: continue
         b = brand(r.get("tozeret_nm"))
@@ -130,6 +137,9 @@ def main():
         if not key: continue
         i = mid(key, r.get("tozeret_cd"))
         on_road[i] += 1
+        model_year[y][i] += 1
+        cb = (r.get("tozeret_cd"), r.get("degem_cd"), y)
+        combo_n[cb] += 1; combo_m[cb] = i
         names[i][show_name(r.get("kinuy_mishari"))] += 1
         if y in surv_years: alive_old[i] += 1
         t = (r.get("mivchan_acharon_dt") or "")[:10]
@@ -157,7 +167,34 @@ def main():
         if days < 300: continue                                       # меньше года — шум
         per_year = km * 365.25 / days
         if 500 <= per_year <= 100000: kmy[v // 100000].append(int(per_year))
-    plates.clear()
+    # первый владелец: החכר (лизинг/прокат) или частник
+    first = {}                                                        # номер -> дата*2 + (1 если החכר)
+    for r in fetch(OWNERS, "mispar_rechev,baalut_dt,baalut"):
+        n = r.get("mispar_rechev"); dt = r.get("baalut_dt") or 0
+        if n not in plates or not dt: continue
+        v = dt * 2 + (1 if (r.get("baalut") or "").strip() == "החכר" else 0)
+        if n not in first or v // 2 < first[n] // 2: first[n] = v
+    lease = collections.Counter(); owned = collections.Counter()      # idx -> начали в החכר / всего с историей
+    for n, v in first.items():
+        i = plates[n] // 100000
+        owned[i] += 1; lease[i] += v % 2
+    first.clear(); plates.clear()
+
+    # цены новых машин: соединяем с реестром по (производитель, код модели, год)
+    price_rows = collections.defaultdict(list)                        # (idx, год) -> цены комплектаций
+    weighted = collections.defaultdict(list)                          # год -> [(цена, машин)]
+    for r in fetch(PRICES, "tozeret_cd,degem_cd,shnat_yitzur,mehir"):
+        cb = (r.get("tozeret_cd"), r.get("degem_cd"), r.get("shnat_yitzur")); pr = r.get("mehir") or 0
+        if pr < 20000 or pr > 3000000: continue
+        if cb in combo_m: price_rows[(combo_m[cb], cb[2])].append(pr)
+        if combo_n.get(cb): weighted[cb[2]].append((pr, combo_n[cb]))
+
+    def wmedian(pairs):
+        pairs.sort(); half = sum(w for _, w in pairs) / 2; acc = 0
+        for p_, w in pairs:
+            acc += w
+            if acc >= half: return p_
+
 
     models = {}
     all_km = []
@@ -170,6 +207,9 @@ def main():
             m["kn"] = len(vals)
         a, d = alive_old[i], dead_old[i]
         if a + d >= 1000: m["surv"] = [a, d]
+        if owned[i] >= 300: m["lease"] = [lease[i], owned[i]]
+        pr = {str(y): [min(v), sorted(v)[len(v) // 2]] for (j, y), v in price_rows.items() if j == i}
+        if pr: m["price"] = dict(sorted(pr.items()))
         if m and on_road[i] >= 500:
             m["n"] = on_road[i]; m["cd"] = sorted(model_cds[i])
             m["name"] = names[i].most_common(1)[0][0] if names[i] else key.split("|")[1]
@@ -189,6 +229,9 @@ def main():
         "total_active": sum(sum(c.values()) for c in brands.values()),
         "km_all": [pct(all_km, q) for q in (0.1, 0.25, 0.5, 0.75, 0.9)] if all_km else [],
         "models": models,
+        "newprice": {str(y): wmedian(v) for y, v in sorted(weighted.items()) if sum(w for _, w in v) >= 2000},
+        "top": {str(y): [[model_names[i], n] for i, n in c.most_common(10)]
+                for y, c in sorted(model_year.items()) if y >= now.year - 20},
     }
     with open("market.json", "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
