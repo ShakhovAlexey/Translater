@@ -84,7 +84,7 @@ object Israel {
         return cands.firstOrNull { it.key == norm(it.brand, kinuy) }
     }
 
-    private fun file(c: Context) = File(c.filesDir, "market.json")
+    private fun file(c: Context) = File(c.filesDir, "market2.json") // новое имя: старая сводка без моделей
 
     fun cached(c: Context): IsraelData? = try { file(c).takeIf { it.exists() }?.let { parse(JSONObject(it.readText())) } } catch (e: Exception) { null }
 
