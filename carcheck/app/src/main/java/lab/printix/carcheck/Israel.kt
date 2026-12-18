@@ -92,7 +92,7 @@ object Israel {
         return cands.firstOrNull { it.key == norm(it.brand, kinuy) }
     }
 
-    private fun file(c: Context) = File(c.filesDir, "market2.json") // новое имя: старая сводка без моделей
+    private fun file(c: Context) = File(c.filesDir, "market3.json") // меняй имя, когда в сводке появляются новые блоки
 
     fun cached(c: Context): IsraelData? = try { file(c).takeIf { it.exists() }?.let { parse(JSONObject(it.readText())) } } catch (e: Exception) { null }
 
