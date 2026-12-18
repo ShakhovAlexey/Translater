@@ -579,6 +579,7 @@ fun CarDetails(r: Gov.Report, price: Ai.Price?, busy: Boolean, priceErr: String?
         }
 
     }
+    Section("📈", "Спрос на модель", badge = Demand.cached(c, r)?.let { "${it.onRoad.sp()} на дорогах" } ?: "") { DemandCard(r) }
     Section("🩺", "Болячки и осмотр", badge = ModelIssues.cached(c, r)?.let { "${it.issues.size}" } ?: "") { IssuesCard(r) }
     Section("📊", "Расходы и кредит", badge = OwnCost.cached(c, r)?.let { "${it.total.sp()} ₪/мес" } ?: "") {
         CostCard(r, price?.mid ?: 0)
