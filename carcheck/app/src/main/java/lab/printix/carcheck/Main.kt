@@ -82,6 +82,7 @@ sealed class Screen {
     data class Shared(val uris: List<Uri>) : Screen()
     data class Compare(val plates: List<String>) : Screen()
     data class LeviImport(val uri: Uri) : Screen()
+    object Market : Screen()
     object Settings : Screen()
 }
 
@@ -131,12 +132,13 @@ fun App(shared: MutableState<Screen?>) {
             when (val s = screen) {
                 Screen.Home -> HomeScreen(onPhoto = { screen = Screen.Photo(it) }, onPlate = { screen = Screen.Result(it) },
                     onSettings = { screen = Screen.Settings }, onListing = { screen = Screen.Listing(emptyList(), "") },
-                    onCompare = { screen = Screen.Compare(it) })
+                    onCompare = { screen = Screen.Compare(it) }, onMarket = { screen = Screen.Market })
                 is Screen.Compare -> CompareScreen(s.plates, onOpen = { screen = Screen.Result(it) }, onBack = { screen = Screen.Home })
                 is Screen.Listing -> ListingScreen(s.images, s.text, onOpenCar = { screen = Screen.Result(it) }, onBack = { screen = Screen.Home })
                 is Screen.Shared -> SharedChoice(s.uris, onPlate = { screen = Screen.Photo(s.uris[0]) },
                     onListing = { screen = Screen.Listing(s.uris, "") }, onLevi = { screen = Screen.LeviImport(s.uris[0]) },
                     onBack = { screen = Screen.Home })
+                Screen.Market -> MarketScreen(onOpen = { screen = Screen.Result(it) }, onBack = { screen = Screen.Home })
                 is Screen.LeviImport -> LeviImportScreen(s.uri, onDone = { screen = Screen.Result(it) }, onBack = { screen = Screen.Home })
                 is Screen.Photo -> PhotoScreen(s.uri, onPlate = { Photos.saveOwn(ctx, s.uri, it); screen = Screen.Result(it) }, onBack = { screen = Screen.Home })
                 is Screen.Result -> ResultScreen(s.plate, onBack = { screen = Screen.Home })
@@ -211,7 +213,7 @@ fun copy(c: Context, text: String) {
 // ---------- главный экран ----------
 
 @Composable
-fun HomeScreen(onPhoto: (Uri) -> Unit, onPlate: (String) -> Unit, onSettings: () -> Unit, onListing: () -> Unit, onCompare: (List<String>) -> Unit) {
+fun HomeScreen(onPhoto: (Uri) -> Unit, onPlate: (String) -> Unit, onSettings: () -> Unit, onListing: () -> Unit, onCompare: (List<String>) -> Unit, onMarket: () -> Unit) {
     val c = LocalContext.current
     var pending by remember { mutableStateOf<Uri?>(null) }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> pending?.let { if (ok) onPhoto(it) } }
@@ -222,7 +224,10 @@ fun HomeScreen(onPhoto: (Uri) -> Unit, onPlate: (String) -> Unit, onSettings: ()
     var picked by remember { mutableStateOf(listOf<String>()) }
 
     Column(Modifier.fillMaxSize()) {
-        Header("Машина по номеру", action = { IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, "Настройки", tint = Pal.Muted) } })
+        Header("Машина по номеру", action = {
+            TextButton(onClick = onMarket) { Text("📊 Рынок", color = Pal.Accent) }
+            IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, "Настройки", tint = Pal.Muted) }
+        })
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item { UpdateBanner() }
             if (Store.apiKey(c).isEmpty()) item {
@@ -443,6 +448,10 @@ fun CarDetails(r: Gov.Report, price: Ai.Price?, busy: Boolean, priceErr: String?
     val tr = { v: String -> Ru.tr(c, v) }
 
     val score = remember(r, price, Levi.version.intValue, KmStore.version.intValue) { Scoring.of(c, r, price) }
+    LaunchedEffect(r.plate, price, Levi.version.intValue, KmStore.version.intValue) {
+        kotlinx.coroutines.delay(1500) // дать спросу/цене подгрузиться
+        Market.record(c, r, price)
+    }
     Hero(r, score, price)
 
     val fl = Facts.flags(c, r)
