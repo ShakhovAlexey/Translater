@@ -40,13 +40,13 @@ fun LeviCard(r: Gov.Report) {
             if (lp.note.isNotBlank()) Text(lp.note, color = Pal.Muted, fontSize = 13.sp)
             Text("от " + SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(Date(lp.time)), color = Pal.Muted, fontSize = 12.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                OutlinedButton(onClick = { Levi.auto(c, r.plate)?.let { m -> Toast.makeText(c, m, Toast.LENGTH_LONG).show() } ?: Unit }) { Text("Обновить", color = Pal.Text) }
+                OutlinedButton(onClick = { Levi.auto(c, r.plate, Facts.km(r) ?: 0, r.owners.size)?.let { m -> Toast.makeText(c, m, Toast.LENGTH_LONG).show() } ?: Unit }) { Text("Обновить", color = Pal.Text) }
                 TextButton(onClick = { Levi.clear(c, r.plate) }) { Text("Убрать", color = Pal.Muted) }
             }
         } else {
             Text("Главная цена для торга в Израиле. Приложение само спросит её в Леви Ицхаке и вернётся сюда.",
                 color = Pal.Muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 6.dp))
-            LeviAutoButton(r.plate)
+            LeviAutoButton(r.plate, Facts.km(r) ?: 0, r.owners.size)
             Text("Не сработало? Вручную: «Открыть» → скриншот цены → «Поделиться» → «Машина по номеру».",
                 color = Pal.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
             TextButton(onClick = { Levi.open(c, r.plate) }) { Text("Открыть Леви Ицхак вручную", color = Pal.Muted) }
@@ -117,7 +117,7 @@ fun LeviImportScreen(uri: Uri, onDone: (String) -> Unit, onBack: () -> Unit) {
 
 /** Кнопка автоматизации: включить сервис → узнать цену. Плюс «отчёт для Claude», если не вышло. */
 @Composable
-fun LeviAutoButton(plate: String) {
+fun LeviAutoButton(plate: String, km: Int = 0, hands: Int = 0) {
     val c = LocalContext.current
     var enabled by remember { mutableStateOf(LeviService.enabled(c)) }
     // после возврата из настроек проверяем снова
@@ -134,7 +134,7 @@ fun LeviAutoButton(plate: String) {
         Button(onClick = { c.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
             modifier = Modifier.padding(top = 6.dp)) { Text("Включить автоматизацию") }
     } else {
-        Button(onClick = { Levi.auto(c, plate)?.let { Toast.makeText(c, it, Toast.LENGTH_LONG).show() } },
+        Button(onClick = { Levi.auto(c, plate, km, hands)?.let { Toast.makeText(c, it, Toast.LENGTH_LONG).show() } },
             modifier = Modifier.fillMaxWidth()) { Text("⚡ Узнать цену Леви Ицхака") }
         if (android.os.Build.MANUFACTURER.equals("Xiaomi", true) || android.os.Build.BRAND.lowercase() in listOf("xiaomi", "redmi", "poco")) {
             Text("Xiaomi: включи «Отображать всплывающие окна при работе в фоне» и «Автозапуск». После каждого обновления приложения проверь, что автоматизация включена в «Спец. возможностях».",

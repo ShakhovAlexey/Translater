@@ -84,7 +84,7 @@ class LeviService : AccessibilityService() {
         dump(nodes)
 
         when (job.stage) {
-            3 -> return // разведка: экран уже записан в отчёт выше
+            3 -> { fullCalc(job, root, nodes); return }
             0 -> {
                 val edit = nodes.filter { it.isEditable }.sortedByDescending { score(it) }.firstOrNull()?.takeIf { score(it) > -10 }
                 if (edit != null) {
@@ -132,14 +132,12 @@ class LeviService : AccessibilityService() {
                         Levi.save(this, job.plate, price, 0, note)
                         // разведка: открыть «שקלול מחיר מלא» и записать этот экран в отчёт (15 сек), потом вернуться
                         val calc = nodes.firstOrNull { (it.viewIdResourceName ?: "").substringAfter(":id/") == "calcPriceInitB" }
-                        if (calc != null && LeviJob.explore) {
-                            job.stage = 3; job.price = price
-                            mark("РАЗВЕДКА: нажимаю «שקלול מחיר מלא»")
+                        if (calc != null && (job.km > 0 || job.hands > 0)) {
+                            job.stage = 3; job.price = price; job.baseNote = note
+                            mark("ПОЛНЫЙ РАСЧЁТ: пробег ${job.km}, рук ${job.hands}")
                             click(calc)
-                            h.postDelayed({ if (LeviJob.current === job) scrollAll() }, 3000)
-                            h.postDelayed({ if (LeviJob.current === job) scrollAll() }, 6000)
-                            h.postDelayed({ if (LeviJob.current === job) scrollAll() }, 9000)
-                            h.postDelayed({ if (LeviJob.current === job) { step(); finish(job, price, null) } }, 15000)
+                            // не дождались итога — оставляем базовую цену
+                            h.postDelayed({ if (LeviJob.current === job) { mark("полный расчёт не завершён — оставляю базовую"); finish(job, price, null) } }, 30_000)
                         } else finish(job, price, null)
                         return
                     }
@@ -159,6 +157,51 @@ class LeviService : AccessibilityService() {
                     }
                 }.start()
             }
+        }
+    }
+
+    /** Экран «שקלול מחיר»: вписать пробег, нажать «+» по числу рук, «שקלל מחיר», забрать итог. */
+    private fun fullCalc(job: LeviJob.Job, root: AccessibilityNodeInfo, nodes: List<AccessibilityNodeInfo>) {
+        fun id(n: AccessibilityNodeInfo) = (n.viewIdResourceName ?: "").substringAfter(":id/")
+        if (!job.filled) {
+            val kmField = nodes.firstOrNull { id(it) == "ion-input-0" && it.isEditable } ?: return
+            job.filled = true
+            if (job.km > 0) {
+                kmField.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                kmField.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,
+                    Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, job.km.toString()) })
+            }
+            // «+» у числа владельцев — по одному нажатию с паузой
+            for (i in 1..job.hands.coerceAtMost(9)) h.postDelayed({
+                val r2 = windows.mapNotNull { it.root }.firstOrNull { it.packageName?.toString() == job.pkg } ?: return@postDelayed
+                val all = mutableListOf<AccessibilityNodeInfo>(); collect(r2, all)
+                all.firstOrNull { it.text?.toString()?.trim() == "+" && it.isClickable }?.let { click(it) }
+            }, 500L * i)
+            // потом «שקלל מחיר»
+            h.postDelayed({
+                val r2 = windows.mapNotNull { it.root }.firstOrNull { it.packageName?.toString() == job.pkg } ?: return@postDelayed
+                val all = mutableListOf<AccessibilityNodeInfo>(); collect(r2, all)
+                step()
+                all.firstOrNull { id(it) == "countPricSub" }?.let { click(it); job.submitted = true; job.submittedAt = System.currentTimeMillis(); mark("нажал «שקלל מחיר»") }
+            }, 500L * job.hands.coerceAtMost(9) + 1500)
+            return
+        }
+        if (!job.submitted || System.currentTimeMillis() - job.submittedAt < 1500) return
+        // итог: сумма в ₪, отличная от базовой
+        val sums = nodes.mapNotNull { n ->
+            val t = n.text?.toString() ?: return@mapNotNull null
+            if (!t.contains("₪") && !t.contains("ש\"ח")) return@mapNotNull null
+            val v = t.filter(Char::isDigit).toLongOrNull() ?: return@mapNotNull null
+            if (v in 1000..5_000_000) Triple(n, v, id(n)) else null
+        }
+        val full = sums.firstOrNull { it.third.contains("price", true) && it.second != job.price } ?: sums.firstOrNull { it.second != job.price }
+        if (full != null) {
+            val v = full.second
+            val note = "полный расчёт Леви Ицхака: пробег ${if (job.km > 0) "%,d км".format(job.km).replace(',', ' ') else "—"}, рук ${job.hands}" +
+                " · базовая ${"%,d".format(job.price).replace(',', ' ')} ₪"
+            mark("ИТОГ полного расчёта: $v (базовая ${job.price})")
+            Levi.save(this, job.plate, v, job.price, note)
+            finish(job, v, null)
         }
     }
 
@@ -267,7 +310,7 @@ class LeviService : AccessibilityService() {
 
 /** Текущее задание автоматизации. */
 object LeviJob {
-    class Job(val plate: String, val pkg: String) {
+    class Job(val plate: String, val pkg: String, var km: Int = 0, var hands: Int = 0) {
         val started = System.currentTimeMillis()
         @Volatile var stage = 0
         var typedAt = 0L
@@ -275,6 +318,10 @@ object LeviJob {
         var lastText = ""
         var needHelp = false
         var price = 0L
+        var baseNote = ""
+        var filled = false
+        var submitted = false
+        var submittedAt = 0L
     }
     /** Записывать экран полного расчёта в отчёт (этап 1 — разведка). */
     @Volatile var explore = true
