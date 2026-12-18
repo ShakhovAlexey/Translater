@@ -28,7 +28,15 @@ class LeviService : AccessibilityService() {
     override fun onServiceConnected() { super.onServiceConnected(); instance = this; mark("служба запущена") }
     override fun onUnbind(intent: Intent?): Boolean { instance = null; return super.onUnbind(intent) }
 
-    fun showCoverNow(plate: String) = h.post { mark("СТАРТ задания: $plate"); showCover(plate) }
+    fun showCoverNow(plate: String) = h.post { mark("СТАРТ задания: $plate"); showCover(plate); h.removeCallbacks(tick); h.postDelayed(tick, 2000) }
+
+    private val tick: Runnable = object : Runnable {
+        override fun run() {
+            if (LeviJob.current == null) return
+            if (!scheduled) step()
+            h.postDelayed(this, 2000)
+        }
+    }
 
     private fun showCover(plate: String) {
         if (cover != null) return
@@ -202,7 +210,8 @@ class LeviService : AccessibilityService() {
         val full = sums.firstOrNull { it.third.contains("price", true) && it.second != job.price } ?: sums.firstOrNull { it.second != job.price }
         if (full != null) {
             val v = full.second
-            val note = "полный расчёт Леви Ицхака: пробег ${if (job.km > 0) "%,d км".format(job.km).replace(',', ' ') else "—"}, рук ${job.hands}" +
+            val owners = job.types.count { it != "סוחר" }.takeIf { it > 0 } ?: job.hands
+            val note = "полный расчёт Леви Ицхака: пробег ${if (job.km > 0) "%,d км".format(job.km).replace(',', ' ') else "—"}, владельцев $owners" +
                 " · базовая ${"%,d".format(job.price).replace(',', ' ')} ₪"
             mark("ИТОГ полного расчёта: $v (базовая ${job.price})")
             Levi.save(this, job.plate, v, job.price, note)

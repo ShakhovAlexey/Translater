@@ -36,7 +36,13 @@ fun LeviCard(r: Gov.Report) {
         SectionTitle("📘 Мехирон Леви Ицхака")
         if (lp != null) {
             Text("${lp.price.sp()} ₪", color = Pal.Accent, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-            if (lp.base > 0 && lp.base != lp.price) Text("базовая ${lp.base.sp()} ₪", color = Pal.Text, fontSize = 14.sp)
+            if (lp.base > 0 && lp.base != lp.price) {
+                val d = lp.price - lp.base
+                Text("базовая ${lp.base.sp()} ₪ → с пробегом и владельцами ${lp.price.sp()} ₪", color = Pal.Text, fontSize = 14.sp)
+                Text((if (d > 0) "+" else "−") + "${kotlin.math.abs(d).sp()} ₪ (${if (d > 0) "+" else "−"}${kotlin.math.abs(d * 100 / lp.base)}%) — " +
+                    (if (d > 0) "машина лучше средней по пробегу/рукам" else "пробег/руки снижают цену"),
+                    color = if (d > 0) Pal.Ok else Pal.Warn, fontSize = 13.sp)
+            }
             if (lp.note.isNotBlank()) Text(lp.note, color = Pal.Muted, fontSize = 13.sp)
             Text("от " + SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(Date(lp.time)), color = Pal.Muted, fontSize = 12.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {

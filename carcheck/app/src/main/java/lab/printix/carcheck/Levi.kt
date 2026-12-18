@@ -56,6 +56,7 @@ object Levi {
             try { c.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
             return "Автоматизация не запущена. В «Спец. возможностях» выключи «Машина по номеру» и включи снова"
         }
+        LeviJob.current?.let { if (it.plate == plate && System.currentTimeMillis() - it.started < 10_000) return null }
         LeviJob.current = LeviJob.Job(plate, p, km, hands, types)
         LeviJob.status.value = "Узнаю цену в Леви Ицхаке…"
         copy(c, plate)
