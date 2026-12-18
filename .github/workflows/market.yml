@@ -1,0 +1,37 @@
+name: Market data (Israel)
+
+# Раз в месяц пересчитывает сводку «Рынок Израиля» из открытого реестра Минтранса
+# и кладёт market.json в релиз market-data — приложение «Машина по номеру» скачивает его оттуда.
+on:
+  schedule:
+    - cron: "17 3 3 * *"
+  workflow_dispatch:
+  push:
+    paths:
+      - "carcheck/market/**"
+      - ".github/workflows/market.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build market.json
+        working-directory: carcheck/market
+        run: python build_market.py
+      - name: Publish
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: market-data
+          name: Сводка рынка Израиля (данные для приложения)
+          body: |
+            Сводка по реестру Минтранса для раздела «Рынок» в «Машине по номеру». Обновляется автоматически раз в месяц.
+          files: carcheck/market/market.json
+          make_latest: false

@@ -44,7 +44,7 @@ fun MarketScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
             }) { Text("Выгрузить", color = Pal.Accent) }
         })
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Card {
+            if (tab != 0) Card {
                 Text("${cars.size} машин в базе", color = Pal.Accent, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                 Text(if (cars.size < 20) "Каждая проверенная машина с ценой попадает сюда сама. Закономерности станут надёжными примерно после 20–30 машин."
                      else "Сравнение по сохранности цены: сколько % от цены новой (у импортёра) машина теряет в среднем за год.",
@@ -54,14 +54,10 @@ fun MarketScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
                     if (l.isNotEmpty()) Text("В среднем по базе: −${f1(l.average())}% в год", color = Pal.Text, fontSize = 15.sp, modifier = Modifier.padding(top = 6.dp))
                 }
             }
-            if (cars.isEmpty()) {
-                Text("Открой несколько машин и узнай цену (Леви Ицхак, объявление или оценка ИИ) — они появятся здесь.", color = Pal.Muted)
-                return@Column
-            }
 
             // переключатель
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("Модели", "Марки", "Факторы", "Все машины").forEachIndexed { i, t ->
+                listOf("Израиль", "Модели", "Марки", "Факторы", "Мои").forEachIndexed { i, t ->
                     Text(t, color = if (tab == i) Color(0xFF1A1400) else Pal.Text, fontSize = 13.sp,
                         modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(if (tab == i) Pal.Accent else Pal.Card)
                             .clickable { tab = i }.padding(horizontal = 12.dp, vertical = 8.dp))
@@ -69,12 +65,13 @@ fun MarketScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
             }
 
             when (tab) {
-                0 -> GroupList(Market.byModel(cars), "Модели: кто лучше держит цену")
-                1 -> GroupList(Market.byMake(cars), "Марки: кто лучше держит цену")
-                2 -> FactorsCard(cars)
-                3 -> AllCars(cars, onOpen)
+                0 -> IsraelTab()
+                1 -> GroupList(Market.byModel(cars), "Модели: кто лучше держит цену")
+                2 -> GroupList(Market.byMake(cars), "Марки: кто лучше держит цену")
+                3 -> FactorsCard(cars)
+                4 -> if (cars.isEmpty()) Text("Открой несколько машин и узнай цену — они появятся здесь.", color = Pal.Muted) else AllCars(cars, onOpen)
             }
-            if (tab <= 1) RetentionChart(cars)
+            if (tab in 1..2) RetentionChart(cars)
             Spacer(Modifier.height(24.dp))
         }
     }
