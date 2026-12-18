@@ -48,7 +48,7 @@ object Levi {
     }
 
     /** Автоматически: задание для LeviService и запуск их приложения. */
-    fun auto(c: Context, plate: String, km: Int = 0, hands: Int = 0): String? {
+    fun auto(c: Context, plate: String, km: Int = 0, hands: Int = 0, types: List<String> = emptyList()): String? {
         val p = pkg(c) ?: return "Приложение Леви Ицхака не найдено"
         if (!LeviService.enabled(c)) return "Сначала включи автоматизацию"
         // включена в настройках, но служба не запущена (Xiaomi гасит её после обновления приложения)
@@ -56,7 +56,7 @@ object Levi {
             try { c.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
             return "Автоматизация не запущена. В «Спец. возможностях» выключи «Машина по номеру» и включи снова"
         }
-        LeviJob.current = LeviJob.Job(plate, p, km, hands)
+        LeviJob.current = LeviJob.Job(plate, p, km, hands, types)
         LeviJob.status.value = "Узнаю цену в Леви Ицхаке…"
         copy(c, plate)
         val i = c.packageManager.getLaunchIntentForPackage(p) ?: return "Не удалось открыть приложение"

@@ -134,10 +134,10 @@ class LeviService : AccessibilityService() {
                         val calc = nodes.firstOrNull { (it.viewIdResourceName ?: "").substringAfter(":id/") == "calcPriceInitB" }
                         if (calc != null && (job.km > 0 || job.hands > 0)) {
                             job.stage = 3; job.price = price; job.baseNote = note
-                            mark("ПОЛНЫЙ РАСЧЁТ: пробег ${job.km}, рук ${job.hands}")
+                            mark("ПОЛНЫЙ РАСЧЁТ: пробег ${job.km}, владельцы ${job.types.joinToString(" → ")}")
                             click(calc)
                             // не дождались итога — оставляем базовую цену
-                            h.postDelayed({ if (LeviJob.current === job) { mark("полный расчёт не завершён — оставляю базовую"); finish(job, price, null) } }, 30_000)
+                            h.postDelayed({ if (LeviJob.current === job) { mark("полный расчёт не завершён — оставляю базовую"); finish(job, price, null) } }, 60_000)
                         } else finish(job, price, null)
                         return
                     }
@@ -171,19 +171,24 @@ class LeviService : AccessibilityService() {
                 kmField.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,
                     Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, job.km.toString()) })
             }
-            // «+» у числа владельцев — по одному нажатию с паузой
-            for (i in 1..job.hands.coerceAtMost(9)) h.postDelayed({
-                val r2 = windows.mapNotNull { it.root }.firstOrNull { it.packageName?.toString() == job.pkg } ?: return@postDelayed
-                val all = mutableListOf<AccessibilityNodeInfo>(); collect(r2, all)
-                all.firstOrNull { it.text?.toString()?.trim() == "+" && it.isClickable }?.let { click(it) }
-            }, 500L * i)
-            // потом «שקלל מחיר»
-            h.postDelayed({
-                val r2 = windows.mapNotNull { it.root }.firstOrNull { it.packageName?.toString() == job.pkg } ?: return@postDelayed
+            // владельцы по порядку: «+» → в списке «סוג בעלות» выбрать тип → следующий
+            val types = job.types.filter { it != "סוחר" }.ifEmpty { List(job.hands) { "פרטי" } }.take(9)
+            fun submit() {
+                val r2 = windows.mapNotNull { it.root }.firstOrNull { it.packageName?.toString() == job.pkg } ?: return
                 val all = mutableListOf<AccessibilityNodeInfo>(); collect(r2, all)
                 step()
                 all.firstOrNull { id(it) == "countPricSub" }?.let { click(it); job.submitted = true; job.submittedAt = System.currentTimeMillis(); mark("нажал «שקלל מחיר»") }
-            }, 500L * job.hands.coerceAtMost(9) + 1500)
+                    ?: mark("не нашёл кнопку «שקלל מחיר»")
+            }
+            fun next(k: Int) {
+                if (LeviJob.current !== job) return
+                if (k >= types.size) { h.postDelayed({ submit() }, 1200); return }
+                val r2 = windows.mapNotNull { it.root }.firstOrNull { it.packageName?.toString() == job.pkg } ?: return
+                val all = mutableListOf<AccessibilityNodeInfo>(); collect(r2, all)
+                all.firstOrNull { it.text?.toString()?.trim() == "+" && it.isClickable }?.let { click(it) }
+                h.postDelayed({ chooseOwner(job, types[k], k, retry = true) { h.postDelayed({ next(k + 1) }, 900) } }, 1000)
+            }
+            h.postDelayed({ next(0) }, 700)
             return
         }
         if (!job.submitted || System.currentTimeMillis() - job.submittedAt < 1500) return
@@ -202,6 +207,32 @@ class LeviService : AccessibilityService() {
             mark("ИТОГ полного расчёта: $v (базовая ${job.price})")
             Levi.save(this, job.plate, v, job.price, note)
             finish(job, v, null)
+        }
+    }
+
+    /** В открытом списке «סוג בעלות» выбрать тип владельца по данным Минтранса. */
+    private fun chooseOwner(job: LeviJob.Job, type: String, k: Int, retry: Boolean, then: () -> Unit) {
+        val keys = when (type) {
+            "פרטי" -> listOf("בעלות פרטית")
+            "השכרה" -> listOf("חברה להשכרה")
+            "החכר", "ליסינג" -> listOf("ליסינג תפעולי", "החכרה לחברה", "ליסינג")
+            "חברה" -> listOf("חברה, עמותות", "חברה")
+            "ממשלתי" -> listOf("משרד")
+            else -> listOf("בעלות פרטית")
+        }
+        val r2 = windows.mapNotNull { it.root }.firstOrNull { it.packageName?.toString() == job.pkg } ?: return then()
+        val all = mutableListOf<AccessibilityNodeInfo>(); collect(r2, all)
+        val btn = keys.firstNotNullOfOrNull { kw -> all.firstOrNull { (it.text?.toString() ?: "").contains(kw) && it.isClickable } }
+        when {
+            btn != null -> { mark("владелец ${k + 1}: $type → «${btn.text.toString().take(40)}»"); click(btn); then() }
+            retry -> { // нужного пункта не видно — пролистать список и попробовать ещё раз
+                all.filter { it.isScrollable }.forEach { it.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) }
+                h.postDelayed({ chooseOwner(job, type, k, retry = false, then) }, 700)
+            }
+            else -> { // не нашли — берём «частная», чтобы не застрять
+                all.firstOrNull { (it.text?.toString() ?: "").contains("בעלות פרטית") && it.isClickable }?.let { click(it) }
+                mark("владелец ${k + 1}: тип «$type» не найден в списке — выбрал частную"); then()
+            }
         }
     }
 
@@ -310,7 +341,7 @@ class LeviService : AccessibilityService() {
 
 /** Текущее задание автоматизации. */
 object LeviJob {
-    class Job(val plate: String, val pkg: String, var km: Int = 0, var hands: Int = 0) {
+    class Job(val plate: String, val pkg: String, var km: Int = 0, var hands: Int = 0, val types: List<String> = emptyList()) {
         val started = System.currentTimeMillis()
         @Volatile var stage = 0
         var typedAt = 0L
