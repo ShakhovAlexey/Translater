@@ -576,6 +576,7 @@ fun CarDetails(r: Gov.Report, price: Ai.Price?, busy: Boolean, priceErr: String?
             Facts.kmSource(r)?.let { Text("источник: $it", color = Pal.Muted, fontSize = 12.sp) }
             if ((r.history?.optInt("kilometer_test_aharon") ?: 0) <= 0) KmInput(r.plate, fresh)
             Facts.km(r)?.let { km -> Facts.yearsOnRoad(r)?.takeIf { it > 0.5 }?.let { y -> Row2("В среднем за год", "${(km / y).toInt().sp()} км") } }
+            ModelMarketNote(r, Facts.km(r), Facts.yearsOnRoad(r))
             Row2("Последний тест", if (fresh) "ещё не было (регистрация ${dmy(s("mivchan_acharon_dt"))})" else dmy(s("mivchan_acharon_dt")))
             Row2("Лицензия (רישיון) до", dmy(s("tokef_dt")))
             Fees.of(r)?.let { f ->
@@ -588,7 +589,7 @@ fun CarDetails(r: Gov.Report, price: Ai.Price?, busy: Boolean, priceErr: String?
         }
 
     }
-    Section("📈", "Спрос на модель", badge = Demand.cached(c, r)?.let { "${it.onRoad.sp()} на дорогах" } ?: "") { DemandCard(r) }
+    Section("📈", "Спрос на модель", badge = Demand.cached(c, r)?.let { "${it.onRoad.sp()} на дорогах" } ?: "") { DemandCard(r); ModelSurvivalNote(r) }
     Section("🩺", "Болячки и осмотр", badge = ModelIssues.cached(c, r)?.let { "${it.issues.size}" } ?: "") { IssuesCard(r) }
     Section("📊", "Расходы и кредит", badge = OwnCost.cached(c, r)?.let { "${it.total.sp()} ₪/мес" } ?: "") {
         CostCard(r, price?.mid ?: 0)

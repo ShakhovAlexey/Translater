@@ -6,13 +6,15 @@
 Что считается:
   brands  — сколько машин каждой марки на дорогах по году выпуска (частные и коммерческие до 3,5 т);
   fuel    — бензин / гибрид / электро / дизель / газ по году выпуска;
-  scrap   — сколько машин каждой марки и года выпуска уже снято с дороги навсегда (для «кто живёт дольше»).
+  scrap   — сколько машин каждой марки и года выпуска уже снято с дороги навсегда (для «кто живёт дольше»);
+  models  — по моделям: пробег в год по последнему техосмотру (перцентили) и доля машин 12–18 лет, ещё живых.
 """
-import json, time, urllib.parse, urllib.request, datetime, collections, sys
+import json, re, time, urllib.parse, urllib.request, datetime, collections, sys
 
 API = "https://data.gov.il/api/3/action/datastore_search"
 ACTIVE = "053cea08-09bc-40ec-8f7a-156f0677aff3"
 CANCELLED = "851ecab1-0622-4dbe-a6c7-f950cf82abf9"
+HISTORY = "56063a99-8a3e-4ff4-912e-5966c0279bad"   # пробег на последнем тесте + дата первой регистрации
 
 # марка (начало названия производителя в реестре) → латиница; страну сборки отбрасываем
 BRANDS = [
@@ -47,6 +49,36 @@ def brand(name):
     return n.split(" ")[0] if n else "?"
 
 
+def norm_model(brand_lat, kinuy):
+    """Одна модель — один ключ: «MAZDA 3», «MAZDA3», «3» → «3»; «CX-5»/«CX5» → «CX5»; без «FL» и объёма мотора.
+    То же правило повторено в приложении (Israel.norm), менять вместе."""
+    toks = re.findall(r"[A-Z0-9.]+", (kinuy or "").upper())
+    bw = re.sub(r"[^A-Z0-9]", "", brand_lat.upper())
+    out = []
+    for i, t in enumerate(toks):
+        if i == 0 and len(toks) > 1 and re.sub(r"[^A-Z0-9]", "", t) == bw: continue
+        if t == "FL" or re.fullmatch(r"\d\.\d+", t): continue
+        out.append(t)
+    if out and re.sub(r"[^A-Z0-9]", "", out[0]).startswith(bw) and len(re.sub(r"[^A-Z0-9]", "", out[0])) > len(bw):
+        out[0] = re.sub(r"[^A-Z0-9]", "", out[0])[len(bw):]          # «MAZDA3» → «3»
+    return re.sub(r"[^A-Z0-9]", "", "".join(out))
+
+
+def model_key(tozeret_nm, kinuy):
+    b = brand(tozeret_nm)
+    k = norm_model(b, kinuy)
+    return (b + "|" + k) if k else None
+
+
+def show_name(kinuy):
+    t = " ".join(w for w in (kinuy or "").upper().split() if w != "FL" and not re.fullmatch(r"\d\.\d+", w))
+    return t
+
+
+def pct(sorted_vals, q):
+    return sorted_vals[min(len(sorted_vals) - 1, int(q * len(sorted_vals)))]
+
+
 def fetch(res, fields, page=32000):
     """Все строки ресурса, только нужные поля, постранично."""
     off, total = 0, None
@@ -69,36 +101,98 @@ def fetch(res, fields, page=32000):
 def main():
     now = datetime.date.today()
     y0 = now.year - 30
+    surv_years = range(now.year - 18, now.year - 11)                   # машины 12–18 лет
     brands = collections.defaultdict(lambda: collections.Counter())   # brand -> year -> n (на дорогах)
     fuel = collections.defaultdict(lambda: collections.Counter())     # year -> fuel -> n
     private = collections.Counter()                                   # year -> n частных (sug_degem P)
-    for r in fetch(ACTIVE, "tozeret_nm,shnat_yitzur,sug_delek_nm,sug_degem"):
+    model_ids, model_names, model_cds = {}, [], []                    # "Brand|KINUY" -> idx
+    on_road = collections.Counter()                                   # idx -> n на дорогах
+    alive_old = collections.Counter()                                 # idx -> n машин 12–18 лет на дорогах
+    names = collections.defaultdict(collections.Counter)            # idx -> написание -> n
+    plates = {}                                                       # номер -> idx * 100000 + день теста
+    d0 = datetime.date(1990, 1, 1).toordinal()
+
+    def mid(key, cd):
+        i = model_ids.get(key)
+        if i is None:
+            i = model_ids[key] = len(model_names); model_names.append(key); model_cds.append(set())
+        if cd: model_cds[i].add(cd)
+        return i
+
+    for r in fetch(ACTIVE, "mispar_rechev,tozeret_cd,tozeret_nm,kinuy_mishari,shnat_yitzur,sug_delek_nm,sug_degem,mivchan_acharon_dt"):
         y = r.get("shnat_yitzur") or 0
         if y < y0: continue
         b = brand(r.get("tozeret_nm"))
         brands[b][y] += 1
         fuel[y][FUEL.get((r.get("sug_delek_nm") or "").strip(), "other")] += 1
         if r.get("sug_degem") == "P": private[y] += 1
+        key = model_key(r.get("tozeret_nm"), r.get("kinuy_mishari"))
+        if not key: continue
+        i = mid(key, r.get("tozeret_cd"))
+        on_road[i] += 1
+        names[i][show_name(r.get("kinuy_mishari"))] += 1
+        if y in surv_years: alive_old[i] += 1
+        t = (r.get("mivchan_acharon_dt") or "")[:10]
+        if len(t) == 10:
+            try: plates[r["mispar_rechev"]] = i * 100000 + datetime.date.fromisoformat(t).toordinal() - d0
+            except ValueError: pass
+
     scrap = collections.defaultdict(lambda: collections.Counter())    # brand -> year -> n (снято навсегда)
-    for r in fetch(CANCELLED, "tozeret_nm,shnat_yitzur"):
+    dead_old = collections.Counter()                                  # idx -> n машин 12–18 лет, снятых
+    for r in fetch(CANCELLED, "tozeret_nm,kinuy_mishari,shnat_yitzur"):
         y = r.get("shnat_yitzur") or 0
         if y < y0: continue
         scrap[brand(r.get("tozeret_nm"))][y] += 1
+        if y in surv_years:
+            key = model_key(r.get("tozeret_nm"), r.get("kinuy_mishari"))
+            if key: dead_old[mid(key, None)] += 1
+
+    kmy = collections.defaultdict(list)                               # idx -> [км в год]
+    for r in fetch(HISTORY, "mispar_rechev,kilometer_test_aharon,rishum_rishon_dt"):
+        v = plates.get(r.get("mispar_rechev")); km = r.get("kilometer_test_aharon") or 0
+        reg = (r.get("rishum_rishon_dt") or "")[:10]
+        if v is None or km <= 0 or len(reg) != 10: continue
+        try: days = v % 100000 + d0 - datetime.date.fromisoformat(reg).toordinal()
+        except ValueError: continue
+        if days < 300: continue                                       # меньше года — шум
+        per_year = km * 365.25 / days
+        if 500 <= per_year <= 100000: kmy[v // 100000].append(int(per_year))
+    plates.clear()
+
+    models = {}
+    all_km = []
+    for i, key in enumerate(model_names):
+        m = {}
+        vals = sorted(kmy.get(i, []))
+        all_km += vals
+        if len(vals) >= 200:
+            m["km"] = [pct(vals, q) for q in (0.1, 0.25, 0.5, 0.75, 0.9)]
+            m["kn"] = len(vals)
+        a, d = alive_old[i], dead_old[i]
+        if a + d >= 1000: m["surv"] = [a, d]
+        if m and on_road[i] >= 500:
+            m["n"] = on_road[i]; m["cd"] = sorted(model_cds[i])
+            m["name"] = names[i].most_common(1)[0][0] if names[i] else key.split("|")[1]
+            models[key] = m
+    all_km.sort()
 
     keep = [b for b, c in sorted(brands.items(), key=lambda kv: -sum(kv[1].values())) if sum(c.values()) >= 300]
     out = {
         "generated": now.isoformat(),
-        "source": "data.gov.il — реестр Минтранса (активные и снятые с дороги)",
+        "source": "data.gov.il — реестр Минтранса (активные, снятые с дороги, пробег на техосмотре)",
         "years": [y0, now.year],
+        "surv_years": [surv_years[0], surv_years[-1]],
         "brands": {b: {str(y): n for y, n in sorted(brands[b].items())} for b in keep},
         "scrap": {b: {str(y): n for y, n in sorted(scrap[b].items())} for b in keep if b in scrap},
         "fuel": {str(y): dict(c) for y, c in sorted(fuel.items())},
         "private": {str(y): n for y, n in sorted(private.items())},
         "total_active": sum(sum(c.values()) for c in brands.values()),
+        "km_all": [pct(all_km, q) for q in (0.1, 0.25, 0.5, 0.75, 0.9)] if all_km else [],
+        "models": models,
     }
     with open("market.json", "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
-    print("ok, brands:", len(keep), file=sys.stderr)
+    print("ok, brands:", len(keep), "models:", len(models), file=sys.stderr)
 
 
 if __name__ == "__main__":

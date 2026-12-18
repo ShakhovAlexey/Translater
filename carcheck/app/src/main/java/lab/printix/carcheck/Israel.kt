@@ -2,6 +2,7 @@ package lab.printix.carcheck
 
 import android.content.Context
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -23,7 +24,24 @@ import java.net.URL
 
 /** Сводка по всему рынку Израиля (реестр Минтранса), собирается раз в месяц на GitHub. */
 class IsraelData(val generated: String, val total: Int, val brands: Map<String, Map<Int, Int>>,
-                 val scrap: Map<String, Map<Int, Int>>, val fuel: Map<Int, Map<String, Int>>)
+                 val scrap: Map<String, Map<Int, Int>>, val fuel: Map<Int, Map<String, Int>>,
+                 val models: List<ModelStat> = emptyList(), val kmAll: List<Int> = emptyList(), val survYears: IntRange = 0..0)
+
+/** Модель по всему реестру: пробег в год (10/25/50/75/90-й перцентили) и сколько машин 12–18 лет ещё на дорогах. */
+class ModelStat(val brand: String, val key: String, val name: String, val cds: Set<Int>, val onRoad: Int,
+                val km: List<Int>?, val kmN: Int, val alive: Int, val dead: Int) {
+    val title get() = if (name.uppercase().startsWith(brand.uppercase())) name else "$brand $name"
+    val survival get() = if (alive + dead > 0) alive * 100.0 / (alive + dead) else null
+    /** Какой доле таких машин пробег меньше, чем [perYear] (0..100). */
+    fun kmPercent(perYear: Int): Int? {
+        val k = km ?: return null
+        val q = listOf(10, 25, 50, 75, 90)
+        if (perYear <= k[0]) return (perYear * 10 / k[0].coerceAtLeast(1)).coerceIn(1, 10)
+        if (perYear >= k[4]) return 95
+        for (i in 0 until 4) if (perYear <= k[i + 1]) return q[i] + (q[i + 1] - q[i]) * (perYear - k[i]) / (k[i + 1] - k[i]).coerceAtLeast(1)
+        return 95
+    }
+}
 
 object Israel {
     const val URL_JSON = "https://github.com/ShakhovAlexey/Translater/releases/download/market-data/market.json"
@@ -43,6 +61,29 @@ object Israel {
     val FUEL_COLOR = mapOf("ev" to Color(0xFF4CD27A), "hybrid" to Color(0xFF5AA9FF), "petrol" to Color(0xFFFFC400),
         "diesel" to Color(0xFF8A9BAD), "lpg" to Color(0xFFB07CFF), "other" to Color(0xFF444C55))
 
+    /** То же правило, что norm_model() в carcheck/market/build_market.py — менять вместе. */
+    fun norm(brand: String, kinuy: String): String {
+        val alnum = { t: String -> t.filter { it in 'A'..'Z' || it in '0'..'9' } }
+        val toks = Regex("[A-Z0-9.]+").findAll(kinuy.uppercase()).map { it.value }.toList()
+        val bw = alnum(brand.uppercase())
+        val out = mutableListOf<String>()
+        toks.forEachIndexed { i, t ->
+            if (i == 0 && toks.size > 1 && alnum(t) == bw) return@forEachIndexed
+            if (t == "FL" || Regex("""\d\.\d+""").matches(t)) return@forEachIndexed
+            out += t
+        }
+        if (out.isNotEmpty() && alnum(out[0]).startsWith(bw) && alnum(out[0]).length > bw.length) out[0] = alnum(out[0]).drop(bw.length)
+        return alnum(out.joinToString(""))
+    }
+
+    /** Модель этой машины в сводке: по коду производителя и названию. */
+    fun model(d: IsraelData, r: Gov.Report): ModelStat? {
+        val car = r.car ?: return null
+        val cd = car.optInt("tozeret_cd"); val kinuy = Facts.s(car, "kinuy_mishari").ifEmpty { return null }
+        val cands = d.models.filter { cd in it.cds }.ifEmpty { return null }
+        return cands.firstOrNull { it.key == norm(it.brand, kinuy) }
+    }
+
     private fun file(c: Context) = File(c.filesDir, "market.json")
 
     fun cached(c: Context): IsraelData? = try { file(c).takeIf { it.exists() }?.let { parse(JSONObject(it.readText())) } } catch (e: Exception) { null }
@@ -61,10 +102,20 @@ object Israel {
     private fun yearMap(o: JSONObject) = o.keys().asSequence().associate { it.toInt() to o.getInt(it) }
     private fun parse(j: JSONObject): IsraelData {
         val b = j.getJSONObject("brands"); val s = j.optJSONObject("scrap") ?: JSONObject(); val f = j.getJSONObject("fuel")
+        val mo = j.optJSONObject("models") ?: JSONObject()
+        val models = mo.keys().asSequence().map { k ->
+            val m = mo.getJSONObject(k); val km = m.optJSONArray("km"); val sv = m.optJSONArray("surv"); val cd = m.optJSONArray("cd")
+            ModelStat(k.substringBefore('|'), k.substringAfter('|'), m.optString("name", k.substringAfter('|')),
+                (0 until (cd?.length() ?: 0)).map { cd!!.getInt(it) }.toSet(), m.optInt("n"),
+                km?.let { a -> (0 until a.length()).map { a.getInt(it) } }, m.optInt("kn"), sv?.optInt(0) ?: 0, sv?.optInt(1) ?: 0)
+        }.toList()
+        val ka = j.optJSONArray("km_all"); val sy = j.optJSONArray("surv_years")
         return IsraelData(j.optString("generated"), j.optInt("total_active"),
             b.keys().asSequence().filter { k -> k.all { it.code < 128 } }.associateWith { yearMap(b.getJSONObject(it)) },
             s.keys().asSequence().associateWith { yearMap(s.getJSONObject(it)) },
-            f.keys().asSequence().associate { y -> y.toInt() to f.getJSONObject(y).let { o -> o.keys().asSequence().associateWith { o.getInt(it) } } })
+            f.keys().asSequence().associate { y -> y.toInt() to f.getJSONObject(y).let { o -> o.keys().asSequence().associateWith { o.getInt(it) } } },
+            models, ka?.let { a -> (0 until a.length()).map { a.getInt(it) } } ?: emptyList(),
+            sy?.let { it.getInt(0)..it.getInt(1) } ?: 0..0)
     }
 }
 
@@ -156,6 +207,112 @@ fun IsraelTab() {
         Text("Снятые с дороги — это и износ, и тяжёлые аварии, и вывоз из страны. Так что это не чистая «надёжность», но хороший признак.",
             color = Pal.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
     }
+
+    if (x.models.isNotEmpty()) {
+        ModelSurvivalCard(x)
+        ModelKmCard(x)
+    }
+}
+
+@Composable
+private fun ModelSurvivalCard(x: IsraelData) {
+    var all by remember { mutableStateOf(false) }
+    Card {
+        SectionTitle("Кто живёт дольше — модели")
+        val list = x.models.filter { it.alive + it.dead >= 1000 }.sortedByDescending { it.survival }
+        Text("Машины ${x.survYears.first}–${x.survYears.last} годов выпуска: какая доля ещё на дорогах. Моделей: ${list.size}.",
+            color = Pal.Muted, fontSize = 12.sp)
+        val show = if (all) list else list.take(10) + list.takeLast(10)
+        show.forEachIndexed { i, m ->
+            if (!all && i == 10) Text("…", color = Pal.Muted)
+            SurvRow(m.title, m.survival ?: 0.0)
+        }
+        TextButton(onClick = { all = !all }) { Text(if (all) "Свернуть" else "Показать все ${list.size}", color = Pal.Accent) }
+    }
+}
+
+@Composable
+private fun SurvRow(name: String, p: Double) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(name, color = Pal.Text, fontSize = 13.sp, maxLines = 1, modifier = Modifier.width(150.dp))
+        Box(Modifier.weight(1f).height(10.dp).clip(RoundedCornerShape(5.dp)).background(Pal.Card2)) {
+            Box(Modifier.fillMaxWidth((p / 100).toFloat()).fillMaxHeight().clip(RoundedCornerShape(5.dp))
+                .background(if (p >= 80) Pal.Ok else if (p >= 60) Pal.Warn else Pal.Bad))
+        }
+        Text("%.0f%%".format(p), color = Pal.Text, fontSize = 13.sp, modifier = Modifier.width(48.dp).padding(start = 6.dp))
+    }
+}
+
+@Composable
+private fun ModelKmCard(x: IsraelData) {
+    var mode by remember { mutableIntStateOf(0) }
+    Card {
+        SectionTitle("Сколько проезжают за год")
+        if (x.kmAll.size == 5) Text("Обычная машина в Израиле: ${x.kmAll[2].sp()} км в год. Половина машин — от ${x.kmAll[1].sp()} до ${x.kmAll[3].sp()}.",
+            color = Pal.Text, fontSize = 14.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+            listOf("Популярные", "Больше всех", "Меньше всех").forEachIndexed { i, t ->
+                Text(t, color = if (mode == i) Color(0xFF1A1400) else Pal.Text, fontSize = 12.sp, maxLines = 1,
+                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(if (mode == i) Pal.Accent else Pal.Card2)
+                        .clickable { mode = i }.padding(horizontal = 10.dp, vertical = 6.dp))
+            }
+        }
+        val withKm = x.models.filter { it.km != null && it.kmN >= 500 }
+        val list = when (mode) { 0 -> withKm.sortedByDescending { it.onRoad }; 1 -> withKm.sortedByDescending { it.km!![2] }; else -> withKm.sortedBy { it.km!![2] } }.take(15)
+        val maxKm = (list.maxOfOrNull { it.km!![3] } ?: 1).coerceAtLeast(1)
+        list.forEach { m ->
+            val k = m.km!!
+            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(m.title, color = Pal.Text, fontSize = 13.sp, maxLines = 1, modifier = Modifier.width(150.dp))
+                Box(Modifier.weight(1f).height(10.dp)) {
+                    // полоса — «обычный» разброс (25–75%), риска — середина
+                    Box(Modifier.fillMaxWidth(k[3].toFloat() / maxKm).fillMaxHeight().clip(RoundedCornerShape(5.dp)).background(Pal.Card2))
+                    Box(Modifier.fillMaxWidth(k[2].toFloat() / maxKm).fillMaxHeight().clip(RoundedCornerShape(5.dp)).background(Pal.Accent.copy(alpha = 0.8f)))
+                }
+                Text("${(k[2] / 1000.0).let { "%.1f".format(it) }}т", color = Pal.Text, fontSize = 13.sp, modifier = Modifier.width(52.dp).padding(start = 6.dp))
+            }
+        }
+        Text("Середина по последнему техосмотру, в тысячах км за год; светлая часть — до значения, которое не превышают 3/4 машин. " +
+            "Данные техосмотров есть для машин, зарегистрированных с 2017 года; такси и прокат проезжают больше.",
+            color = Pal.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+    }
+}
+
+/** Для карточки машины: обычный пробег и «живучесть» этой модели по всему реестру. */
+@Composable
+fun ModelMarketNote(r: Gov.Report, km: Int?, years: Double?) {
+    val c = LocalContext.current
+    var d by remember { mutableStateOf(Israel.cached(c)) }
+    LaunchedEffect(Unit) { if (d == null) try { d = Israel.load(c) } catch (_: Exception) {} }
+    val m = d?.let { Israel.model(it, r) } ?: return
+    m.km?.let { k ->
+        Text("Обычно у ${m.title}: ${k[2].sp()} км в год (половина — от ${k[1].sp()} до ${k[3].sp()}).",
+            color = Pal.Text, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+        if (km != null && years != null && years >= 1) {
+            val py = (km / years).toInt(); val p = m.kmPercent(py) ?: return@let
+            val (txt, col) = when {
+                p <= 10 -> "Очень мало для этой модели: меньше, чем почти у всех таких. Проверь, не скручен ли пробег." to Pal.Warn
+                p <= 35 -> "Меньше, чем у ${100 - p}% таких машин." to Pal.Ok
+                p < 65 -> "Обычный пробег для этой модели." to Pal.Muted
+                p < 90 -> "Больше, чем у $p% таких машин." to Pal.Warn
+                else -> "Очень много — больше, чем почти у всех таких (такси, прокат, дальние поездки?)." to Pal.Bad
+            }
+            Text("У этой — ${py.sp()} км в год. $txt", color = col, fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
+fun ModelSurvivalNote(r: Gov.Report) {
+    val c = LocalContext.current
+    val d = Israel.cached(c) ?: return
+    val m = Israel.model(d, r) ?: return
+    val p = m.survival?.takeIf { m.alive + m.dead >= 1000 } ?: return
+    val rank = d.models.filter { it.alive + it.dead >= 1000 }.sortedByDescending { it.survival }.indexOf(m) + 1
+    val total = d.models.count { it.alive + it.dead >= 1000 }
+    Text("Живучесть: из ${m.title} ${d.survYears.first}–${d.survYears.last} годов выпуска на дорогах ${"%.0f".format(p)}% " +
+        "(место $rank из $total моделей).", color = if (p >= 80) Pal.Ok else if (p >= 60) Pal.Text else Pal.Warn, fontSize = 13.sp,
+        modifier = Modifier.padding(top = 6.dp))
 }
 
 /** Столбики по годам, каждый разбит на доли (100%). */
