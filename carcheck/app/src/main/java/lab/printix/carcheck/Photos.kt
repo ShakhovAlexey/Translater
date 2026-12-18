@@ -27,7 +27,7 @@ object Photos {
     fun known(c: Context, plate: String): File? {
         own(c, plate).takeIf { it.exists() }?.let { return it }
         ad(c, plate).takeIf { it.exists() }?.let { return it }
-        return Store.cached(c, "ph2_$plate")?.let { File(it) }?.takeIf { it.exists() }
+        return Store.cached(c, "ph3_$plate")?.let { File(it) }?.takeIf { it.exists() }
     }
 
     /** Сохранить снимок с номером как фото машины (в фоне, с поворотом по EXIF). */
@@ -63,14 +63,44 @@ object Photos {
             .joinToString(" ") { w -> if (w.length <= 3 && w.any(Char::isDigit)) w else w.lowercase().replaceFirstChar { it.uppercase() } }
         if (model.isBlank()) return@withContext null
         val key = "${make}_${model}_${car.optInt("shnat_yitzur")}".replace(Regex("[^A-Za-z0-9_]"), "_")
-        val f = File(dir(c), "mdl2_$key.jpg")
-        val none = File(dir(c), "mdl2_$key.none")
+        val f = File(dir(c), "mdl3_$key.jpg")
+        val none = File(dir(c), "mdl3_$key.none")
         if (!f.exists() && !none.exists()) {
-            val url = try { commonsImage(make, model, car.optInt("shnat_yitzur")) }
+            val url = try { generationImage(make, model, car.optInt("shnat_yitzur")) ?: commonsImage(make, model, car.optInt("shnat_yitzur")) }
                       catch (_: Exception) { return@withContext null } // нет сети — попробуем в другой раз
             if (url == null) none.writeText("") else if (!download(url, f)) return@withContext null
         }
-        if (f.exists()) { Store.putCached(c, "ph2_${r.plate}", f.absolutePath); f } else null
+        if (f.exists()) { Store.putCached(c, "ph3_${r.plate}", f.absolutePath); f } else null
+    }
+
+    /**
+     * Фото нужного поколения из статьи Википедии о модели: у каждого поколения свой блок
+     * «Infobox automobile» с фото и годами выпуска. Берём самое новое поколение, которое уже выпускалось в год машины.
+     */
+    private fun generationImage(make: String, model: String, year: Int): String? {
+        if (year < 1990 || make.isBlank()) return null
+        val title = URLEncoder.encode("$make $model", "UTF-8")
+        val d = JSONObject(http("https://en.wikipedia.org/w/api.php?action=query&format=json&redirects=1&prop=revisions&rvprop=content&rvslots=main&titles=$title"))
+        val pages = d.optJSONObject("query")?.optJSONObject("pages") ?: return null
+        val page = pages.optJSONObject(pages.keys().next()) ?: return null
+        val text = page.optJSONArray("revisions")?.optJSONObject(0)?.optJSONObject("slots")?.optJSONObject("main")?.optString("*") ?: return null
+        val now = java.time.LocalDate.now().year
+        data class Gen(val lo: Int, val hi: Int, val file: String)
+        val gens = text.split(Regex("""\{\{\s*Infobox automobile""", RegexOption.IGNORE_CASE)).drop(1).mapNotNull { raw ->
+            val blk = raw.take(4000)
+            val img = Regex("""\|\s*image\s*=\s*(?:\[\[)?(?:File:|Image:)?([^\n|\]]+\.(?:jpe?g|png))""", RegexOption.IGNORE_CASE).find(blk)?.groupValues?.get(1)?.trim() ?: return@mapNotNull null
+            val prod = Regex("""\|\s*production\s*=\s*([^\n]+)""").find(blk)?.groupValues?.get(1)
+                ?: Regex("""\|\s*model_years\s*=\s*([^\n]+)""").find(blk)?.groupValues?.get(1) ?: return@mapNotNull null
+            val yrs = Regex("""(19\d\d|20\d\d)""").findAll(prod).map { it.value.toInt() }.toList()
+            if (yrs.isEmpty()) return@mapNotNull null
+            val hi = if (prod.contains("present", true)) now + 1 else yrs.max()
+            Gen(yrs.min(), hi, img)
+        }
+        val gen = gens.filter { year in it.lo..it.hi }.maxByOrNull { it.lo } ?: return null
+        val ii = JSONObject(http("https://en.wikipedia.org/w/api.php?action=query&format=json&prop=imageinfo&iiprop=url&iiurlwidth=800&titles=" +
+            URLEncoder.encode("File:" + gen.file, "UTF-8")))
+        val ip = ii.optJSONObject("query")?.optJSONObject("pages") ?: return null
+        return ip.optJSONObject(ip.keys().next())?.optJSONArray("imageinfo")?.optJSONObject(0)?.optString("thumburl")?.takeIf { it.isNotBlank() }
     }
 
     /**
