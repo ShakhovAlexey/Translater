@@ -51,6 +51,11 @@ object Levi {
     fun auto(c: Context, plate: String): String? {
         val p = pkg(c) ?: return "Приложение Леви Ицхака не найдено"
         if (!LeviService.enabled(c)) return "Сначала включи автоматизацию"
+        // включена в настройках, но служба не запущена (Xiaomi гасит её после обновления приложения)
+        if (LeviService.instance == null) {
+            try { c.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
+            return "Автоматизация не запущена. В «Спец. возможностях» выключи «Машина по номеру» и включи снова"
+        }
         LeviJob.current = LeviJob.Job(plate, p)
         LeviJob.status.value = "Узнаю цену в Леви Ицхаке…"
         copy(c, plate)

@@ -137,7 +137,7 @@ fun LeviAutoButton(plate: String) {
         Button(onClick = { Levi.auto(c, plate)?.let { Toast.makeText(c, it, Toast.LENGTH_LONG).show() } },
             modifier = Modifier.fillMaxWidth()) { Text("⚡ Узнать цену Леви Ицхака") }
         if (android.os.Build.MANUFACTURER.equals("Xiaomi", true) || android.os.Build.BRAND.lowercase() in listOf("xiaomi", "redmi", "poco")) {
-            Text("Xiaomi: чтобы работало «за заставкой» и возвращало сюда, включи разрешение «Отображать всплывающие окна при работе в фоне».",
+            Text("Xiaomi: включи «Отображать всплывающие окна при работе в фоне» и «Автозапуск». После каждого обновления приложения проверь, что автоматизация включена в «Спец. возможностях».",
                 color = Pal.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
             TextButton(onClick = { openMiuiPermissions(c) }) { Text("Открыть разрешения Xiaomi", color = Pal.Accent) }
         }

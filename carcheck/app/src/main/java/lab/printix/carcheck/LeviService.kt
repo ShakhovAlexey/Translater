@@ -25,10 +25,10 @@ class LeviService : AccessibilityService() {
     private var cover: android.view.View? = null
 
     /** Заставка поверх приложения Леви Ицхака: оно работает под ней, человек видит только «Узнаю цену…». */
-    override fun onServiceConnected() { super.onServiceConnected(); instance = this }
+    override fun onServiceConnected() { super.onServiceConnected(); instance = this; mark("служба запущена") }
     override fun onUnbind(intent: Intent?): Boolean { instance = null; return super.onUnbind(intent) }
 
-    fun showCoverNow(plate: String) = h.post { showCover(plate) }
+    fun showCoverNow(plate: String) = h.post { mark("СТАРТ задания: $plate"); showCover(plate) }
 
     private fun showCover(plate: String) {
         if (cover != null) return
