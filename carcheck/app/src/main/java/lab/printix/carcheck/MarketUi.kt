@@ -1,5 +1,7 @@
 package lab.printix.carcheck
 
+import androidx.compose.foundation.horizontalScroll
+
 import android.content.Intent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -56,9 +58,9 @@ fun MarketScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
             }
 
             // переключатель
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("Израиль", "Модели", "Марки", "Факторы", "Мои").forEachIndexed { i, t ->
-                    Text(t, color = if (tab == i) Color(0xFF1A1400) else Pal.Text, fontSize = 13.sp,
+                    Text(t, color = if (tab == i) Color(0xFF1A1400) else Pal.Text, fontSize = 13.sp, maxLines = 1, softWrap = false,
                         modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(if (tab == i) Pal.Accent else Pal.Card)
                             .clickable { tab = i }.padding(horizontal = 12.dp, vertical = 8.dp))
                 }

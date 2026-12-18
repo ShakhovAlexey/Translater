@@ -115,8 +115,9 @@ fun IsraelTab() {
             Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(br, color = Israel.ORIGIN_COLOR[Israel.origin(br)] ?: Pal.Text, fontSize = 14.sp, modifier = Modifier.weight(1f))
                 listOf(s0, mid, s1).forEach { Text("%.1f%%".format(it), color = Pal.Text, fontSize = 13.sp, modifier = Modifier.width(56.dp)) }
-                Text(when { s1 > s0 * 1.3 + 0.3 -> "▲"; s1 < s0 * 0.7 - 0.3 -> "▼"; else -> "•" },
-                    color = when { s1 > s0 * 1.3 + 0.3 -> Pal.Ok; s1 < s0 * 0.7 - 0.3 -> Pal.Bad; else -> Pal.Muted })
+                // заметное изменение: на 20% от своей доли и хотя бы на 0,5 пункта
+                val up = s1 - s0 >= 0.5 && s1 >= s0 * 1.2; val down = s0 - s1 >= 0.5 && s1 <= s0 * 0.8
+                Text(when { up -> "▲"; down -> "▼"; else -> "•" }, color = when { up -> Pal.Ok; down -> Pal.Bad; else -> Pal.Muted })
             }
         }
         Text("Доля марки среди машин этого года выпуска, которые сейчас на дорогах. Цвет — страна марки.", color = Pal.Muted, fontSize = 12.sp)
