@@ -84,6 +84,7 @@ class LeviService : AccessibilityService() {
         dump(nodes)
 
         when (job.stage) {
+            3 -> return // разведка: экран уже записан в отчёт выше
             0 -> {
                 val edit = nodes.filter { it.isEditable }.sortedByDescending { score(it) }.firstOrNull()?.takeIf { score(it) > -10 }
                 if (edit != null) {
@@ -129,7 +130,17 @@ class LeviService : AccessibilityService() {
                         val note = listOf("базовая цена мехирона, без учёта пробега и рук", sub, year, road).filter { it.isNotBlank() }.joinToString(" · ")
                         job.stage = 2
                         Levi.save(this, job.plate, price, 0, note)
-                        finish(job, price, null)
+                        // разведка: открыть «שקלול מחיר מלא» и записать этот экран в отчёт (15 сек), потом вернуться
+                        val calc = nodes.firstOrNull { (it.viewIdResourceName ?: "").substringAfter(":id/") == "calcPriceInitB" }
+                        if (calc != null && LeviJob.explore) {
+                            job.stage = 3; job.price = price
+                            mark("РАЗВЕДКА: нажимаю «שקלול מחיר מלא»")
+                            click(calc)
+                            h.postDelayed({ if (LeviJob.current === job) scrollAll() }, 3000)
+                            h.postDelayed({ if (LeviJob.current === job) scrollAll() }, 6000)
+                            h.postDelayed({ if (LeviJob.current === job) scrollAll() }, 9000)
+                            h.postDelayed({ if (LeviJob.current === job) { step(); finish(job, price, null) } }, 15000)
+                        } else finish(job, price, null)
                         return
                     }
                 }
@@ -150,6 +161,18 @@ class LeviService : AccessibilityService() {
             }
         }
     }
+
+    /** Пролистать все прокручиваемые элементы (чтобы в отчёт попали поля ниже экрана). */
+    private fun scrollAll() {
+        val root = windows.mapNotNull { it.root }.firstOrNull { it.packageName?.toString() == LeviJob.current?.pkg } ?: return
+        val all = mutableListOf<AccessibilityNodeInfo>(); collect(root, all)
+        all.filter { it.isScrollable }.forEach { it.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) }
+        h.postDelayed({ step() }, 800)
+    }
+
+    private fun mark(t: String) = try {
+        File(filesDir, "levi_dump.txt").appendText("\n===== " + java.text.SimpleDateFormat("HH:mm:ss").format(java.util.Date()) + " $t\n")
+    } catch (_: Exception) {}
 
     private fun finish(job: LeviJob.Job, price: Long?, err: String?) {
         LeviJob.current = null
@@ -214,7 +237,9 @@ class LeviService : AccessibilityService() {
             listOfNotNull(n.className?.toString()?.substringAfterLast('.'), n.viewIdResourceName?.substringAfter(":id/"),
                 n.text?.toString()?.take(60)?.let { "\"$it\"" }, n.hintText()?.let { "hint=$it" },
                 n.contentDescription?.toString()?.take(40)?.let { "desc=$it" },
-                if (n.isEditable) "EDIT" else null, if (n.isClickable) "CLICK" else null).joinToString(" ")
+                if (n.isEditable) "EDIT" else null, if (n.isClickable) "CLICK" else null,
+                if (n.isScrollable) "SCROLL" else null, if (n.isCheckable) "CHECK=${n.isChecked}" else null,
+                if (n.isSelected) "SELECTED" else null).joinToString(" ")
         }
         if (s == lastDump) return
         lastDump = s
@@ -249,7 +274,10 @@ object LeviJob {
         var clicks = 0
         var lastText = ""
         var needHelp = false
+        var price = 0L
     }
+    /** Записывать экран полного расчёта в отчёт (этап 1 — разведка). */
+    @Volatile var explore = true
     @Volatile var current: Job? = null
     val status = androidx.compose.runtime.mutableStateOf("")
 }
