@@ -70,11 +70,14 @@ object Photos {
             else -> w.lowercase().replaceFirstChar { it.uppercase() }
         }
         val two = words.take(2).joinToString(" ") { nice(it) }; val one = nice(words[0])
+        val w0 = words[0]
+        val split = w0.replace(Regex("(?<=\\d)(?=[A-Z])|(?<=[A-Z])(?=\\d)"), " ")             // 296GTS → 296 GTS
+        val head = Regex("^(\\d+|[A-Z]+)").find(w0)?.value ?: w0                                  // 296GTS → 296
         val titles = linkedSetOf("$make $two", "$make $one", "$make ${words.take(2).joinToString("") { nice(it) }}",
-            "$make ${words[0]}", "$make ${words[0].replace(Regex("([A-Z]+)(\\d+)"), "$1-$2")}")
+            "$make $w0", "$make $split", "$make ${w0.replace(Regex("([A-Z]+)(\\d+)"), "$1-$2")}", "$make $head")
         val key = "${make}_${two}_$year".replace(Regex("[^A-Za-z0-9_]"), "_")
-        val exact = File(dir(c), "mdl4_$key.jpg"); val approx = File(dir(c), "mdlx4_$key.jpg")
-        val none = File(dir(c), "mdl4_$key.none")
+        val exact = File(dir(c), "mdl5_$key.jpg"); val approx = File(dir(c), "mdlx5_$key.jpg")
+        val none = File(dir(c), "mdl5_$key.none")
         if (none.exists() && System.currentTimeMillis() - none.lastModified() > 3L * 24 * 3600 * 1000) none.delete()
         if (!exact.exists() && !approx.exists() && !none.exists()) {
             var fallback: String? = null; var found: String? = null
@@ -83,6 +86,9 @@ object Photos {
                     val (gen, top) = articleImage(t, year) ?: continue
                     if (gen != null) { found = gen; break }
                     if (fallback == null) fallback = top
+                }
+                if (found == null && fallback == null) wikiSearch("$make ${words.take(2).joinToString(" ")}", make)?.let { t ->
+                    articleImage(t, year)?.let { (gen, top) -> found = gen; fallback = top }
                 }
                 if (found == null) found = commonsImage(make, two, year) ?: if (two != one) commonsImage(make, one, year) else null
             } catch (_: Exception) { return@withContext null }   // нет сети — попробуем в другой раз
@@ -94,6 +100,14 @@ object Photos {
         }
         val f = if (exact.exists()) exact else if (approx.exists()) approx else null
         f?.also { Store.putCached(c, "ph3_${r.plate}", it.absolutePath) }
+    }
+
+    /** Поиск статьи Википедии, если точное название не подошло: первый результат, где есть марка. */
+    private fun wikiSearch(q: String, make: String): String? {
+        val d = JSONObject(http("https://en.wikipedia.org/w/api.php?action=query&format=json&list=search&srlimit=3&srsearch=" + URLEncoder.encode(q, "UTF-8")))
+        val a = d.optJSONObject("query")?.optJSONArray("search") ?: return null
+        return (0 until a.length()).map { a.getJSONObject(it).optString("title") }
+            .firstOrNull { it.contains(make, ignoreCase = true) && !it.contains("list", true) }
     }
 
     /** Фото модели не того поколения (общее фото статьи) — показываем с пометкой. */
