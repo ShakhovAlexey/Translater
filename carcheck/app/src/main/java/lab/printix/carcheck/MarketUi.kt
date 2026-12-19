@@ -31,7 +31,7 @@ private fun f0(d: Double) = if (d.isNaN()) "—" else String.format("%.0f", d)
 private fun lossColor(l: Double) = when { l.isNaN() -> Pal.Muted; l < 6 -> Pal.Ok; l < 10 -> Pal.Warn; else -> Pal.Bad }
 
 @Composable
-fun MarketScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
+fun MarketScreen(onOpen: (String) -> Unit, onBack: () -> Unit, onModel: (String) -> Unit = {}) {
     val c = LocalContext.current
     Market.version.intValue
     val cars = remember(Market.version.intValue) { Market.all(c) }
@@ -67,7 +67,7 @@ fun MarketScreen(onOpen: (String) -> Unit, onBack: () -> Unit) {
             }
 
             when (tab) {
-                0 -> IsraelTab()
+                0 -> IsraelTab(onModel)
                 1 -> GroupList(Market.byModel(cars), "Модели: кто лучше держит цену")
                 2 -> GroupList(Market.byMake(cars), "Марки: кто лучше держит цену")
                 3 -> FactorsCard(cars)

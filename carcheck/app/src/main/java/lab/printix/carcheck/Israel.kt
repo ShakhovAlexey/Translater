@@ -33,10 +33,16 @@ class IsraelData(val generated: String, val total: Int, val brands: Map<String, 
     fun title(key: String) = byKey[key]?.title ?: key.replace("|", " ")
 }
 
+/** Невыполненная отзывная кампания: тип, узел, описание (иврит), дата открытия, у скольких машин модели. */
+class Recall(val kind: String, val part: String, val text: String, val date: String, val cars: Int)
+
 /** Модель по всему реестру: пробег в год (10/25/50/75/90-й перцентили) и сколько машин 12–18 лет ещё на дорогах. */
 class ModelStat(val brand: String, val key: String, val name: String, val cds: Set<Int>, val onRoad: Int,
                 val km: List<Int>?, val kmN: Int, val alive: Int, val dead: Int,
-                val leased: Int = 0, val owned: Int = 0, val price: Map<Int, Pair<Int, Int>> = emptyMap()) {
+                val leased: Int = 0, val owned: Int = 0, val price: Map<Int, Pair<Int, Int>> = emptyMap(),
+                val years: Map<Int, Int> = emptyMap(), val raw: List<String> = emptyList(),
+                val recallCars: Int = 0, val recalls: List<Recall> = emptyList()) {
+    val fullKey get() = "$brand|$key"
     val leaseShare get() = if (owned > 0) leased * 100.0 / owned else null
     val title get() = if (name.uppercase().startsWith(brand.uppercase())) name else "$brand $name"
     val survival get() = if (alive + dead > 0) alive * 100.0 / (alive + dead) else null
@@ -92,7 +98,7 @@ object Israel {
         return cands.firstOrNull { it.key == norm(it.brand, kinuy) }
     }
 
-    private fun file(c: Context) = File(c.filesDir, "market3.json") // меняй имя, когда в сводке появляются новые блоки
+    private fun file(c: Context) = File(c.filesDir, "market4.json") // меняй имя, когда в сводке появляются новые блоки
 
     fun cached(c: Context): IsraelData? = try { file(c).takeIf { it.exists() }?.let { parse(JSONObject(it.readText())) } } catch (e: Exception) { null }
 
@@ -117,7 +123,12 @@ object Israel {
                 (0 until (cd?.length() ?: 0)).map { cd!!.getInt(it) }.toSet(), m.optInt("n"),
                 km?.let { a -> (0 until a.length()).map { a.getInt(it) } }, m.optInt("kn"), sv?.optInt(0) ?: 0, sv?.optInt(1) ?: 0,
                 m.optJSONArray("lease")?.optInt(0) ?: 0, m.optJSONArray("lease")?.optInt(1) ?: 0,
-                m.optJSONObject("price")?.let { o -> o.keys().asSequence().associate { y -> y.toInt() to o.getJSONArray(y).let { it.getInt(0) to it.getInt(1) } } } ?: emptyMap())
+                m.optJSONObject("price")?.let { o -> o.keys().asSequence().associate { y -> y.toInt() to o.getJSONArray(y).let { it.getInt(0) to it.getInt(1) } } } ?: emptyMap(),
+                m.optJSONObject("y")?.let { o -> o.keys().asSequence().associate { it.toInt() to o.getInt(it) } } ?: emptyMap(),
+                m.optJSONArray("raw")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
+                m.optInt("rc_cars"),
+                m.optJSONArray("rc")?.let { a -> (0 until a.length()).map { a.getJSONArray(it).let { e ->
+                    Recall(e.optString(0), e.optString(1), e.optString(2), e.optString(3), e.optInt(4)) } } } ?: emptyList())
         }.toList()
         val ka = j.optJSONArray("km_all"); val sy = j.optJSONArray("surv_years")
         return IsraelData(j.optString("generated"), j.optInt("total_active"),
@@ -133,7 +144,7 @@ object Israel {
 }
 
 @Composable
-fun IsraelTab() {
+fun IsraelTab(onModel: (String) -> Unit = {}) {
     val c = LocalContext.current
     var d by remember { mutableStateOf(Israel.cached(c)) }
     var err by remember { mutableStateOf<String?>(null) }
@@ -144,6 +155,7 @@ fun IsraelTab() {
     val last = now - 1           // последний полный год выпуска
     val years = (now - 15..last).toList()
 
+    ModelSearchCard(x, onModel)
     Card {
         Text("${x.total.sp()} машин на дорогах", color = Pal.Accent, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Text("Весь реестр Минтранса: частные и коммерческие до 3,5 т. Сводка от ${dmy(x.generated)}, обновляется раз в месяц.",

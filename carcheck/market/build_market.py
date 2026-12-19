@@ -18,6 +18,7 @@ ACTIVE = "053cea08-09bc-40ec-8f7a-156f0677aff3"
 CANCELLED = "851ecab1-0622-4dbe-a6c7-f950cf82abf9"
 OWNERS = "bb2355dc-9ec7-4f06-9c3f-3344672171da"    # история владельцев частных машин (с 2017)
 PRICES = "39f455bf-6db0-4926-859d-017f34eacbcb"    # цены импортёров на новые машины, с 1996
+RECALLS = "36bf1404-0be4-49d2-82dc-2f1ead4a8b93"   # невыполненные отзывные кампании по номерам
 HISTORY = "56063a99-8a3e-4ff4-912e-5966c0279bad"   # пробег на последнем тесте + дата первой регистрации
 
 # марка (начало названия производителя в реестре) → латиница; страну сборки отбрасываем
@@ -116,6 +117,7 @@ def main():
     combo_m = {}                                                      # (tozeret_cd, degem_cd, год) -> idx модели
     model_year = collections.defaultdict(collections.Counter)         # год -> idx -> n
     names = collections.defaultdict(collections.Counter)            # idx -> написание -> n
+    raw = collections.defaultdict(collections.Counter)              # idx -> точное написание в реестре -> n
     plates = {}                                                       # номер -> idx * 100000 + день теста
     d0 = datetime.date(1990, 1, 1).toordinal()
 
@@ -141,6 +143,7 @@ def main():
         cb = (r.get("tozeret_cd"), r.get("degem_cd"), y)
         combo_n[cb] += 1; combo_m[cb] = i
         names[i][show_name(r.get("kinuy_mishari"))] += 1
+        raw[i][(r.get("kinuy_mishari") or "").strip()] += 1
         if y in surv_years: alive_old[i] += 1
         t = (r.get("mivchan_acharon_dt") or "")[:10]
         if len(t) == 10:
@@ -178,7 +181,21 @@ def main():
     for n, v in first.items():
         i = plates[n] // 100000
         owned[i] += 1; lease[i] += v % 2
-    first.clear(); plates.clear()
+    first.clear()
+
+    # невыполненные отзывные кампании: по модели — какие и у скольких машин
+    rc = collections.defaultdict(dict)                                # idx -> recall_id -> [тип, узел, текст, дата, машин]
+    rc_cars = collections.defaultdict(set)                            # idx -> номера с хотя бы одной кампанией
+    for r in fetch(RECALLS, "MISPAR_RECHEV,RECALL_ID,SUG_RECALL,SUG_TAKALA,TEUR_TAKALA,TAARICH_PTICHA"):
+        n = r.get("MISPAR_RECHEV")
+        if n not in plates: continue
+        i = plates[n] // 100000; rid = r.get("RECALL_ID")
+        e = rc[i].get(rid)
+        if e is None:
+            e = rc[i][rid] = [(r.get("SUG_RECALL") or "").strip(), (r.get("SUG_TAKALA") or "").strip(),
+                              " ".join((r.get("TEUR_TAKALA") or "").split())[:180], (r.get("TAARICH_PTICHA") or "")[:10], 0]
+        e[4] += 1; rc_cars[i].add(n)
+    plates.clear()
 
     # цены новых машин: соединяем с реестром по (производитель, код модели, год)
     price_rows = collections.defaultdict(list)                        # (idx, год) -> цены комплектаций
@@ -208,6 +225,11 @@ def main():
         a, d = alive_old[i], dead_old[i]
         if a + d >= 1000: m["surv"] = [a, d]
         if owned[i] >= 300: m["lease"] = [lease[i], owned[i]]
+        m["y"] = {str(y): n for y, n in sorted((yy, c[i]) for yy, c in model_year.items() if c.get(i))}
+        m["raw"] = [k for k, _ in raw[i].most_common(6) if k]
+        if rc.get(i):
+            m["rc_cars"] = len(rc_cars[i])
+            m["rc"] = sorted(rc[i].values(), key=lambda e: -e[4])[:6]
         pr = {str(y): [min(v), sorted(v)[len(v) // 2]] for (j, y), v in price_rows.items() if j == i}
         if pr: m["price"] = dict(sorted(pr.items()))
         if m and on_road[i] >= 500:

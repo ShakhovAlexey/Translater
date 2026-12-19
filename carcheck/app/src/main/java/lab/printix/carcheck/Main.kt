@@ -83,6 +83,7 @@ sealed class Screen {
     data class Compare(val plates: List<String>) : Screen()
     data class LeviImport(val uri: Uri) : Screen()
     object Market : Screen()
+    data class Model(val key: String) : Screen()
     object Settings : Screen()
 }
 
@@ -126,7 +127,7 @@ fun App(shared: MutableState<Screen?>) {
     val ctx = LocalContext.current
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
     LaunchedEffect(shared.value) { shared.value?.let { screen = it; shared.value = null } }
-    if (screen != Screen.Home) BackHandler { screen = Screen.Home }
+    if (screen != Screen.Home) BackHandler { screen = if (screen is Screen.Model) Screen.Market else Screen.Home }
     Surface(Modifier.fillMaxSize(), color = Pal.Bg) {
         Box(Modifier.systemBarsPadding()) {
             when (val s = screen) {
@@ -138,7 +139,8 @@ fun App(shared: MutableState<Screen?>) {
                 is Screen.Shared -> SharedChoice(s.uris, onPlate = { screen = Screen.Photo(s.uris[0]) },
                     onListing = { screen = Screen.Listing(s.uris, "") }, onLevi = { screen = Screen.LeviImport(s.uris[0]) },
                     onBack = { screen = Screen.Home })
-                Screen.Market -> MarketScreen(onOpen = { screen = Screen.Result(it) }, onBack = { screen = Screen.Home })
+                Screen.Market -> MarketScreen(onOpen = { screen = Screen.Result(it) }, onBack = { screen = Screen.Home }, onModel = { screen = Screen.Model(it) })
+                is Screen.Model -> ModelScreen(s.key, onBack = { screen = Screen.Market })
                 is Screen.LeviImport -> LeviImportScreen(s.uri, onDone = { screen = Screen.Result(it) }, onBack = { screen = Screen.Home })
                 is Screen.Photo -> PhotoScreen(s.uri, onPlate = { Photos.saveOwn(ctx, s.uri, it); screen = Screen.Result(it) }, onBack = { screen = Screen.Home })
                 is Screen.Result -> ResultScreen(s.plate, onBack = { screen = Screen.Home })
