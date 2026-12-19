@@ -176,7 +176,7 @@ private fun RecallsCard(m: ModelStat) {
 
 /** Сколько машин этой модели под запрос есть в Израиле — живой запрос в реестр Минтранса. */
 class FinderResult(val total: Int, val withKm: Int, val match: Int, val matchHands: Int, val unknownHands: Int, val medianKm: Int?,
-                   val buckets: List<Pair<String, Int>>)
+                   val buckets: List<Pair<String, Int>>, val owners: List<Pair<String, Int>>)
 
 object Finder {
     private const val PAGE = 32000
@@ -213,8 +213,9 @@ object Finder {
             val lo = edges[i]; val hi = edges[i + 1]
             (if (hi == Int.MAX_VALUE) "${lo / 1000}т+" else "${lo / 1000}–${hi / 1000}т") to kms.count { it in lo until hi }
         }
+        val owners = cars.groupingBy { Facts.s(it, "baalut") }.eachCount().entries.sortedByDescending { it.value }.map { it.key to it.value }
         FinderResult(plates.size, withKm.size, sel.size, matchHands, if (maxHands == null) 0 else sel.size - known.size,
-            kms.getOrNull(kms.size / 2), buckets)
+            kms.getOrNull(kms.size / 2), buckets, owners)
     }
 }
 
@@ -236,6 +237,8 @@ private fun FinderCard(m: ModelStat) {
         SectionTitle("Сколько таких есть в Израиле")
         Text("Год выпуска", color = Pal.Muted, fontSize = 12.sp)
         Pick(years.map { "$it" }, yi) { yi = it; res = null }
+        if (years[yi] < 2017) Text("Для машин, вышедших на дорогу до 2017 года, Минтранс не публикует пробег и руки — будет только общее число.",
+            color = Pal.Warn, fontSize = 12.sp)
         Text("Пробег до", color = Pal.Muted, fontSize = 12.sp)
         Pick(kmOpts.map { it?.let { k -> "${k / 1000} т.км" } ?: "любой" }, ki) { ki = it; res = null }
         Text("Рук до", color = Pal.Muted, fontSize = 12.sp)
@@ -250,6 +253,14 @@ private fun FinderCard(m: ModelStat) {
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text(if (busy) "Считаю…" else "Посчитать") }
         err?.let { Text(it, color = Pal.Bad, fontSize = 13.sp) }
         res?.let { r ->
+          val c = LocalContext.current
+          val ownersText = r.owners.joinToString(", ") { (t, n) -> "${Ru.tr(c, t)} ${n.sp()}" }
+          if (r.withKm == 0) {
+            Text("Нет данных", color = Pal.Warn, fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+            Text("${m.title} ${years[yi]} года на дорогах: ${r.total.sp()}. Сейчас владельцы: $ownersText.", color = Pal.Text, fontSize = 14.sp)
+            Text("Пробега и истории владельцев по этим машинам в открытой базе нет: Минтранс публикует их только для машин, вышедших на дорогу с 2017 года. " +
+                "Пробег такой машины узнаешь из объявления или по номеру у Леви Ицхака.", color = Pal.Muted, fontSize = 12.sp)
+          } else {
             val big = if (handOpts[hi] == null) r.match else r.matchHands
             Text("${big.sp()} машин", color = Pal.Accent, fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
             Text("${m.title} ${years[yi]} года" + (kmOpts[ki]?.let { ", пробег до ${it.sp()} км" } ?: "") +
@@ -257,6 +268,8 @@ private fun FinderCard(m: ModelStat) {
             if (r.unknownHands > 0) Text("Ещё ${r.unknownHands.sp()} подходят по пробегу, но число рук неизвестно (сейчас у компании или в лизинге — у таких истории владельцев в базе нет).",
                 color = Pal.Muted, fontSize = 12.sp)
             r.medianKm?.let { Text("Обычный пробег у машин этого года: ${it.sp()} км.", color = Pal.Muted, fontSize = 12.sp) }
+            if (r.total - r.withKm > 0) Text("У ${(r.total - r.withKm).sp()} машин этого года пробега в базе нет — они не посчитаны.", color = Pal.Muted, fontSize = 12.sp)
+            Text("Сейчас владельцы: $ownersText.", color = Pal.Muted, fontSize = 12.sp)
             val max = (r.buckets.maxOfOrNull { it.second } ?: 1).coerceAtLeast(1)
             r.buckets.forEach { (label, n) ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -269,6 +282,7 @@ private fun FinderCard(m: ModelStat) {
             }
             Text("Пробег — по последнему техосмотру (есть для машин, зарегистрированных с 2017). Продаётся ли машина, база не знает — ищи на Yad2 и проверяй объявление в приложении.",
                 color = Pal.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+          }
         }
     }
 }
