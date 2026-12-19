@@ -58,6 +58,7 @@ class ModelStat(val brand: String, val key: String, val name: String, val cds: S
 }
 
 object Israel {
+    const val NEED_V = 4   // сводка старше — перекачать (там нет новых блоков)
     const val URL_JSON = "https://github.com/ShakhovAlexey/Translater/releases/download/market-data/market.json"
 
     val ORIGIN = mapOf(
@@ -104,7 +105,8 @@ object Israel {
 
     suspend fun load(c: Context, force: Boolean = false): IsraelData = withContext(Dispatchers.IO) {
         val f = file(c)
-        val fresh = f.exists() && System.currentTimeMillis() - f.lastModified() < 7L * 24 * 3600 * 1000
+        val okVer = try { f.exists() && JSONObject(f.readText()).optInt("v") >= NEED_V } catch (e: Exception) { false }
+        val fresh = okVer && System.currentTimeMillis() - f.lastModified() < 24L * 3600 * 1000
         if (!fresh || force) try {
             val conn = (URL(URL_JSON).openConnection() as HttpURLConnection).apply { connectTimeout = 15000; readTimeout = 60000; instanceFollowRedirects = true }
             val text = conn.inputStream.bufferedReader().use { it.readText() }; conn.disconnect()

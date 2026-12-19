@@ -240,6 +240,7 @@ def main():
 
     keep = [b for b, c in sorted(brands.items(), key=lambda kv: -sum(kv[1].values())) if sum(c.values()) >= 300]
     out = {
+        "v": 4,                                   # версия формата; приложение ждёт не ниже Israel.NEED_V
         "generated": now.isoformat(),
         "source": "data.gov.il — реестр Минтранса (активные, снятые с дороги, пробег на техосмотре)",
         "years": [y0, now.year],
