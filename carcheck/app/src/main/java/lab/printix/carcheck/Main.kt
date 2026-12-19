@@ -792,7 +792,7 @@ fun Hero(r: Gov.Report, score: Score?, price: Ai.Price?) {
             modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp))
         Box(Modifier.align(Alignment.BottomStart).padding(10.dp)) { PlateBadge(r.plate, big = false) }
         if (photo != null && !own && photo?.name?.startsWith("mdl") == true)
-            Text("фото модели ${r.car?.optInt("shnat_yitzur") ?: ""}", color = Color.White, fontSize = 11.sp,
+            Text(if (Photos.isApprox(photo)) "фото модели, поколение может отличаться" else "фото модели ${r.car?.optInt("shnat_yitzur") ?: ""}", color = Color.White, fontSize = 11.sp,
                 modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).clip(RoundedCornerShape(6.dp)).background(Color(0x99000000)).padding(horizontal = 6.dp, vertical = 2.dp))
     }
     val car = r.car

@@ -55,50 +55,91 @@ object Photos {
         SavedListing.photo(c, r.plate).takeIf { it.isNotBlank() }?.let { url ->
             if (download(url, ad(c, r.plate))) return@withContext ad(c, r.plate)
         }
-        // фото модели из Википедии
+        // фото модели из Википедии / Commons
         val car = r.car ?: return@withContext null
-        val make = Facts.make(c, r).takeIf { !Ru.hasHebrew(it) } ?: ""
-        val noise = setOf("HSD", "HB", "TS", "HYBRID", "PHEV", "HEV", "EV", "SW", "SEDAN", "5D", "4D", "3D", "AUTO", "SPORT", "PLUS")
-        val model = Facts.s(car, "kinuy_mishari").split(' ', '-').filter { it.isNotBlank() && it.uppercase() !in noise }.take(2)
-            .joinToString(" ") { w -> if (w.length <= 3 && w.any(Char::isDigit)) w else w.lowercase().replaceFirstChar { it.uppercase() } }
-        if (model.isBlank()) return@withContext null
-        val key = "${make}_${model}_${car.optInt("shnat_yitzur")}".replace(Regex("[^A-Za-z0-9_]"), "_")
-        val f = File(dir(c), "mdl3_$key.jpg")
-        val none = File(dir(c), "mdl3_$key.none")
-        if (!f.exists() && !none.exists()) {
-            val url = try { generationImage(make, model, car.optInt("shnat_yitzur")) ?: commonsImage(make, model, car.optInt("shnat_yitzur")) }
-                      catch (_: Exception) { return@withContext null } // нет сети — попробуем в другой раз
-            if (url == null) none.writeText("") else if (!download(url, f)) return@withContext null
+        val year = car.optInt("shnat_yitzur")
+        val make = Facts.make(c, r).takeIf { it.isNotBlank() && !Ru.hasHebrew(it) }
+            ?: Israel.cached(c)?.let { Israel.model(it, r)?.brand } ?: return@withContext null
+        val rawName = Facts.s(car, "kinuy_mishari").uppercase()
+        val noise = setOf("HSD", "HB", "TS", "HYBRID", "PHEV", "HEV", "EV", "SW", "SEDAN", "5D", "4D", "3D", "AUTO", "SPORT", "PLUS", "FL")
+        val words = rawName.split(' ', '-').filter { it.isNotBlank() && it !in noise && it != make.uppercase() && !Regex("""\d\.\d+""").matches(it) }
+        if (words.isEmpty()) return@withContext null
+        fun nice(w: String) = when {
+            Regex("""[A-Z]\d{1,3}""").matches(w) -> w.lowercase()                       // I10 → i10
+            w.length <= 3 && w.any(Char::isDigit) -> w                                      // CX5, 3
+            else -> w.lowercase().replaceFirstChar { it.uppercase() }
         }
-        if (f.exists()) { Store.putCached(c, "ph3_${r.plate}", f.absolutePath); f } else null
+        val two = words.take(2).joinToString(" ") { nice(it) }; val one = nice(words[0])
+        val titles = linkedSetOf("$make $two", "$make $one", "$make ${words.take(2).joinToString("") { nice(it) }}",
+            "$make ${words[0]}", "$make ${words[0].replace(Regex("([A-Z]+)(\\d+)"), "$1-$2")}")
+        val key = "${make}_${two}_$year".replace(Regex("[^A-Za-z0-9_]"), "_")
+        val exact = File(dir(c), "mdl4_$key.jpg"); val approx = File(dir(c), "mdlx4_$key.jpg")
+        val none = File(dir(c), "mdl4_$key.none")
+        if (none.exists() && System.currentTimeMillis() - none.lastModified() > 3L * 24 * 3600 * 1000) none.delete()
+        if (!exact.exists() && !approx.exists() && !none.exists()) {
+            var fallback: String? = null; var found: String? = null
+            try {
+                for (t in titles) {
+                    val (gen, top) = articleImage(t, year) ?: continue
+                    if (gen != null) { found = gen; break }
+                    if (fallback == null) fallback = top
+                }
+                if (found == null) found = commonsImage(make, two, year) ?: if (two != one) commonsImage(make, one, year) else null
+            } catch (_: Exception) { return@withContext null }   // нет сети — попробуем в другой раз
+            when {
+                found != null -> if (!download(found, exact)) return@withContext null
+                fallback != null -> if (!download(fallback, approx)) return@withContext null
+                else -> none.writeText("")
+            }
+        }
+        val f = if (exact.exists()) exact else if (approx.exists()) approx else null
+        f?.also { Store.putCached(c, "ph3_${r.plate}", it.absolutePath) }
     }
 
+    /** Фото модели не того поколения (общее фото статьи) — показываем с пометкой. */
+    fun isApprox(f: File?) = f?.name?.startsWith("mdlx") == true
+
     /**
-     * Фото нужного поколения из статьи Википедии о модели: у каждого поколения свой блок
-     * «Infobox automobile» с фото и годами выпуска. Берём самое новое поколение, которое уже выпускалось в год машины.
+     * Статья Википедии о модели. Возвращает (фото нужного поколения или null, общее фото статьи или null);
+     * null — статьи нет. Нужное поколение: блок «Infobox automobile» с годами выпуска, куда попадает год машины,
+     * или фото в тексте статьи, в имени файла которого есть год рядом с годом машины.
      */
-    private fun generationImage(make: String, model: String, year: Int): String? {
-        if (year < 1990 || make.isBlank()) return null
-        val title = URLEncoder.encode("$make $model", "UTF-8")
-        val d = JSONObject(http("https://en.wikipedia.org/w/api.php?action=query&format=json&redirects=1&prop=revisions&rvprop=content&rvslots=main&titles=$title"))
+    private fun articleImage(title: String, year: Int): Pair<String?, String?>? {
+        if (year < 1990) return null
+        val d = JSONObject(http("https://en.wikipedia.org/w/api.php?action=query&format=json&redirects=1&prop=revisions&rvprop=content&rvslots=main&titles=" +
+            URLEncoder.encode(title, "UTF-8")))
         val pages = d.optJSONObject("query")?.optJSONObject("pages") ?: return null
         val page = pages.optJSONObject(pages.keys().next()) ?: return null
+        if (page.has("missing")) return null
         val text = page.optJSONArray("revisions")?.optJSONObject(0)?.optJSONObject("slots")?.optJSONObject("main")?.optString("*") ?: return null
         val now = java.time.LocalDate.now().year
+        val imgRe = Regex("""\|\s*image\s*=\s*(?:\[\[)?(?:File:|Image:)?([^\n|\]]+\.(?:jpe?g|png|webp))""", RegexOption.IGNORE_CASE)
         data class Gen(val lo: Int, val hi: Int, val file: String)
+        var top: String? = null
         val gens = text.split(Regex("""\{\{\s*Infobox automobile""", RegexOption.IGNORE_CASE)).drop(1).mapNotNull { raw ->
             val blk = raw.take(4000)
-            val img = Regex("""\|\s*image\s*=\s*(?:\[\[)?(?:File:|Image:)?([^\n|\]]+\.(?:jpe?g|png))""", RegexOption.IGNORE_CASE).find(blk)?.groupValues?.get(1)?.trim() ?: return@mapNotNull null
+            val img = imgRe.find(blk)?.groupValues?.get(1)?.trim() ?: return@mapNotNull null
+            if (top == null) top = img
             val prod = Regex("""\|\s*production\s*=\s*([^\n]+)""").find(blk)?.groupValues?.get(1)
                 ?: Regex("""\|\s*model_years\s*=\s*([^\n]+)""").find(blk)?.groupValues?.get(1) ?: return@mapNotNull null
             val yrs = Regex("""(19\d\d|20\d\d)""").findAll(prod).map { it.value.toInt() }.toList()
             if (yrs.isEmpty()) return@mapNotNull null
-            val hi = if (prod.contains("present", true)) now + 1 else yrs.max()
-            Gen(yrs.min(), hi, img)
+            Gen(yrs.min(), if (prod.contains("present", true)) now + 1 else yrs.max(), img)
         }
-        val gen = gens.filter { year in it.lo..it.hi }.maxByOrNull { it.lo } ?: return null
+        // в одной статье несколько поколений — берём подходящее; если блок один на всю историю модели, он не «поколение»
+        val gen = gens.filter { year in it.lo..it.hi && (gens.size > 1 || it.hi - it.lo <= 12) }.maxByOrNull { it.lo }?.file
+        val bad = listOf("interior", "dashboard", "engine", "badge", "logo", "wheel", "rear", "seat", "trunk", "detail", "cockpit", "motor", "inside")
+        val inText = gen ?: Regex("""\[\[(?:File|Image):([^|\]]+\.(?:jpe?g|png|webp))""", RegexOption.IGNORE_CASE).findAll(text)
+            .map { it.groupValues[1].trim() }
+            .mapNotNull { f -> Regex("""(19\d\d|20\d\d)""").find(f)?.value?.toInt()?.let { y -> f to y } }
+            .filter { (f, y) -> y in year - 2..year + 1 && bad.none { f.lowercase().contains(it) } }
+            .minByOrNull { (_, y) -> kotlin.math.abs(y - year) }?.first
+        return (inText?.let { thumb(it) }) to (top?.let { thumb(it) })
+    }
+
+    private fun thumb(file: String): String? {
         val ii = JSONObject(http("https://en.wikipedia.org/w/api.php?action=query&format=json&prop=imageinfo&iiprop=url&iiurlwidth=800&titles=" +
-            URLEncoder.encode("File:" + gen.file, "UTF-8")))
+            URLEncoder.encode("File:$file", "UTF-8")))
         val ip = ii.optJSONObject("query")?.optJSONObject("pages") ?: return null
         return ip.optJSONObject(ip.keys().next())?.optJSONArray("imageinfo")?.optJSONObject(0)?.optString("thumburl")?.takeIf { it.isNotBlank() }
     }
@@ -110,6 +151,7 @@ object Photos {
     private fun commonsImage(make: String, model: String, year: Int): String? {
         if (year < 1990) return null
         val first = model.split(' ').first().lowercase()
+        if (make.isBlank()) return null
         val makeL = make.lowercase().split(' ').first()
         val bad = listOf("interior", "dashboard", "engine", "badge", "logo", "wheel", "rear", "seat", "trunk", "detail", "cockpit", "motor")
         for (y in listOf(year, year + 1, year - 1)) {
