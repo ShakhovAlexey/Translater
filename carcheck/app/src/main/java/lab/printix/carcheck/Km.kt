@@ -76,10 +76,10 @@ object KmHistory {
         (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { KmPoint(it.optString("d"), it.optInt("km"), it.optString("src")) }
     } catch (e: Exception) { emptyList() }
 
-    /** Архив с сервера: один файл ~60 КБ на 1/256 всех номеров, кэш на сутки. */
+    /** Архив с сервера: один файл ~250 КБ на 1/64 всех номеров, кэш на сутки. */
     private fun archive(c: Context, plate: String): List<KmPoint> {
         val n = plate.toLongOrNull() ?: return emptyList()
-        val name = "km-%03d.csv.gz".format(n % 256)
+        val name = "kmh-%02d.csv.gz".format(n % 64)
         val f = java.io.File(c.cacheDir, name)
         if (!f.exists() || System.currentTimeMillis() - f.lastModified() > 24L * 3600 * 1000) try {
             val conn = (java.net.URL(BASE + name).openConnection() as java.net.HttpURLConnection).apply { connectTimeout = 15000; readTimeout = 30000; instanceFollowRedirects = true }

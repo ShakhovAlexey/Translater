@@ -27,7 +27,7 @@ jobs:
         working-directory: carcheck/market
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download market-data -p 'km-*.csv.gz' -D prev -R ${{ github.repository }} || echo "архива пробега ещё нет"
+        run: gh release download market-data -p 'km*.csv.gz' -D prev -R ${{ github.repository }} || echo "архива пробега ещё нет"
       - name: Build market.json
         working-directory: carcheck/market
         run: python build_market.py
@@ -41,8 +41,19 @@ jobs:
           name: Сводка рынка Израиля (данные для приложения)
           body: |
             Сводка по реестру Минтранса для раздела «Рынок» в «Машине по номеру». Обновляется автоматически раз в месяц.
-          files: |
-            carcheck/market/market.json
-            carcheck/market/out/km-*.csv.gz
-            carcheck/market/out/km-index.json
+          files: carcheck/market/market.json
           make_latest: false
+      # Архив пробега — по одному файлу, с паузами: иначе GitHub режет за слишком частые загрузки
+      - name: Upload mileage archive
+        working-directory: carcheck/market
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          for f in out/kmh-*.csv.gz out/km-index.json; do
+            for t in 1 2 3 4 5; do gh release upload market-data "$f" --clobber -R "$REPO" && break; echo "повтор $f"; sleep 60; done
+            sleep 3
+          done
+          for a in $(gh api "repos/$REPO/releases/tags/market-data" -q '.assets[]|select(.name|test("^km-[0-9]{3}"))|.id'); do
+            gh api -X DELETE "repos/$REPO/releases/assets/$a" || true; sleep 2
+          done
