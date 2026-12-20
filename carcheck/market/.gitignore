@@ -1,2 +1,5 @@
 market.json
 __pycache__/
+km_snapshot.csv.gz
+prev/
+out/

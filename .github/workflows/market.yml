@@ -23,9 +23,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Download mileage archive
+        working-directory: carcheck/market
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download market-data -p 'km-*.csv.gz' -D prev -R ${{ github.repository }} || echo "архива пробега ещё нет"
       - name: Build market.json
         working-directory: carcheck/market
         run: python build_market.py
+      - name: Update mileage archive
+        working-directory: carcheck/market
+        run: python km_archive.py
       - name: Publish
         uses: softprops/action-gh-release@v2
         with:
@@ -33,5 +41,8 @@ jobs:
           name: Сводка рынка Израиля (данные для приложения)
           body: |
             Сводка по реестру Минтранса для раздела «Рынок» в «Машине по номеру». Обновляется автоматически раз в месяц.
-          files: carcheck/market/market.json
+          files: |
+            carcheck/market/market.json
+            carcheck/market/out/km-*.csv.gz
+            carcheck/market/out/km-index.json
           make_latest: false

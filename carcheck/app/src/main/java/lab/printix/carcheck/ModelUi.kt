@@ -286,3 +286,33 @@ private fun FinderCard(m: ModelStat) {
         }
     }
 }
+
+
+/** История пробега в карточке машины. */
+@Composable
+fun KmHistoryBlock(r: Gov.Report) {
+    val c = LocalContext.current
+    val ver = KmStore.version.intValue
+    var pts by remember(r.plate) { mutableStateOf<List<KmPoint>?>(null) }
+    LaunchedEffect(r.plate, ver) { pts = withContext(Dispatchers.IO) { KmHistory.all(c, r) } }
+    val list = pts ?: return
+    if (list.isEmpty()) return
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(14.dp)).background(Pal.Card2).padding(12.dp)) {
+        Text("История пробега", color = Pal.Accent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        list.forEachIndexed { i, p ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(p.pretty, color = Pal.Muted, fontSize = 13.sp, modifier = Modifier.width(92.dp))
+                Text("${p.km.sp()} км", color = Pal.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(96.dp))
+                Text(p.src, color = Pal.Muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            }
+            list.getOrNull(i - 1)?.let { prev ->
+                val days = p.epochDay - prev.epochDay
+                if (days >= 180 && p.km >= prev.km) Text("   ↳ ${((p.km - prev.km) * 365.0 / days).toInt().sp()} км в год между этими точками",
+                    color = Pal.Muted, fontSize = 11.sp)
+            }
+        }
+        KmHistory.warnings(list).forEach { Text("⚠️ $it", color = Pal.Bad, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp)) }
+        if (list.count { it.isTest } < 2) Text("Минтранс хранит только последний тест, поэтому историю копим сами с декабря 2026. После следующего техосмотра здесь появится сравнение.",
+            color = Pal.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+    }
+}

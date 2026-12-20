@@ -11,7 +11,7 @@
   newprice — типичная цена новой машины по годам (взвешено по числу машин) и цены по моделям;
   models  — по моделям: доля начавших в лизинге/прокате (החכר), пробег в год по последнему техосмотру (перцентили) и доля машин 12–18 лет, ещё живых.
 """
-import json, re, time, urllib.parse, urllib.request, datetime, collections, sys
+import gzip, json, re, time, urllib.parse, urllib.request, datetime, collections, sys
 
 API = "https://data.gov.il/api/3/action/datastore_search"
 ACTIVE = "053cea08-09bc-40ec-8f7a-156f0677aff3"
@@ -161,16 +161,19 @@ def main():
             if key: dead_old[mid(key, None)] += 1
 
     kmy = collections.defaultdict(list)                               # idx -> [км в год]
+    snap = gzip.open("km_snapshot.csv.gz", "wt", encoding="ascii")    # номер,дата теста,пробег — для архива пробега (km_archive.py)
     for r in fetch(HISTORY, "mispar_rechev,kilometer_test_aharon,rishum_rishon_dt"):
         v = plates.get(r.get("mispar_rechev")); km = r.get("kilometer_test_aharon") or 0
         reg = (r.get("rishum_rishon_dt") or "")[:10]
         if v is None or km <= 0 or len(reg) != 10: continue
         try: days = v % 100000 + d0 - datetime.date.fromisoformat(reg).toordinal()
         except ValueError: continue
+        snap.write(f"{r.get('mispar_rechev')},{datetime.date.fromordinal(v % 100000 + d0).strftime('%Y%m%d')},{km}\n")
         if days < 300: continue                                       # меньше года — шум
         per_year = km * 365.25 / days
         if 500 <= per_year <= 100000: kmy[v // 100000].append(int(per_year))
     # первый владелец: החכר (лизинг/прокат) или частник
+    snap.close()
     first = {}                                                        # номер -> дата*2 + (1 если החכר)
     for r in fetch(OWNERS, "mispar_rechev,baalut_dt,baalut"):
         n = r.get("mispar_rechev"); dt = r.get("baalut_dt") or 0
