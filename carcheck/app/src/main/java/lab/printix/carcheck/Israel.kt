@@ -28,7 +28,8 @@ import java.net.URL
 class IsraelData(val generated: String, val total: Int, val brands: Map<String, Map<Int, Int>>,
                  val scrap: Map<String, Map<Int, Int>>, val fuel: Map<Int, Map<String, Int>>,
                  val models: List<ModelStat> = emptyList(), val kmAll: List<Int> = emptyList(), val survYears: IntRange = 0..0,
-                 val newPrice: Map<Int, Int> = emptyMap(), val top: Map<Int, List<Pair<String, Int>>> = emptyMap()) {
+                 val newPrice: Map<Int, Int> = emptyMap(), val top: Map<Int, List<Pair<String, Int>>> = emptyMap(),
+                 val raw: JSONObject = JSONObject()) {
     val byKey by lazy { models.associateBy { it.brand + "|" + it.key } }
     fun title(key: String) = byKey[key]?.title ?: key.replace("|", " ")
 }
@@ -41,7 +42,7 @@ class ModelStat(val brand: String, val key: String, val name: String, val cds: S
                 val km: List<Int>?, val kmN: Int, val alive: Int, val dead: Int,
                 val leased: Int = 0, val owned: Int = 0, val price: Map<Int, Pair<Int, Int>> = emptyMap(),
                 val years: Map<Int, Int> = emptyMap(), val raw: List<String> = emptyList(),
-                val recallCars: Int = 0, val recalls: List<Recall> = emptyList()) {
+                val recallCars: Int = 0, val recalls: List<Recall> = emptyList(), val json: JSONObject = JSONObject()) {
     val fullKey get() = "$brand|$key"
     val leaseShare get() = if (owned > 0) leased * 100.0 / owned else null
     val title get() = if (name.uppercase().startsWith(brand.uppercase())) name else "$brand $name"
@@ -58,7 +59,7 @@ class ModelStat(val brand: String, val key: String, val name: String, val cds: S
 }
 
 object Israel {
-    const val NEED_V = 4   // сводка старше — перекачать (там нет новых блоков)
+    const val NEED_V = 5   // сводка старше — перекачать (там нет новых блоков)
     const val URL_JSON = "https://github.com/ShakhovAlexey/Translater/releases/download/market-data/market.json"
 
     val ORIGIN = mapOf(
@@ -130,7 +131,7 @@ object Israel {
                 m.optJSONArray("raw")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
                 m.optInt("rc_cars"),
                 m.optJSONArray("rc")?.let { a -> (0 until a.length()).map { a.getJSONArray(it).let { e ->
-                    Recall(e.optString(0), e.optString(1), e.optString(2), e.optString(3), e.optInt(4)) } } } ?: emptyList())
+                    Recall(e.optString(0), e.optString(1), e.optString(2), e.optString(3), e.optInt(4)) } } } ?: emptyList(), m)
         }.toList()
         val ka = j.optJSONArray("km_all"); val sy = j.optJSONArray("surv_years")
         return IsraelData(j.optString("generated"), j.optInt("total_active"),
@@ -141,7 +142,7 @@ object Israel {
             sy?.let { it.getInt(0)..it.getInt(1) } ?: 0..0,
             j.optJSONObject("newprice")?.let { o -> o.keys().asSequence().associate { it.toInt() to o.getInt(it) } } ?: emptyMap(),
             j.optJSONObject("top")?.let { o -> o.keys().asSequence().associate { y -> y.toInt() to o.getJSONArray(y).let { a ->
-                (0 until a.length()).map { a.getJSONArray(it).let { e -> e.getString(0) to e.getInt(1) } } } } } ?: emptyMap())
+                (0 until a.length()).map { a.getJSONArray(it).let { e -> e.getString(0) to e.getInt(1) } } } } } ?: emptyMap(), j)
     }
 }
 
@@ -242,6 +243,9 @@ fun IsraelTab(onModel: (String) -> Unit = {}) {
     if (x.top.isNotEmpty()) TopModelsCard(x)
     if (x.newPrice.isNotEmpty()) NewPriceCard(x)
     if (x.models.any { it.owned >= 300 }) LeaseCard(x)
+    if (x.raw.has("sales")) SalesCard(x)
+    if (x.raw.has("ev_district")) EvDistrictCard(x)
+    if (x.raw.has("accidents")) AccidentsCard(x)
 }
 
 @Composable

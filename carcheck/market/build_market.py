@@ -19,6 +19,13 @@ CANCELLED = "851ecab1-0622-4dbe-a6c7-f950cf82abf9"
 OWNERS = "bb2355dc-9ec7-4f06-9c3f-3344672171da"    # история владельцев частных машин (с 2017)
 PRICES = "39f455bf-6db0-4926-859d-017f34eacbcb"    # цены импортёров на новые машины, с 1996
 RECALLS = "36bf1404-0be4-49d2-82dc-2f1ead4a8b93"   # невыполненные отзывные кампании по номерам
+RECALL_ALL = "2c33523f-87aa-44ec-a736-edbb0a82975e"  # все отзывные кампании заводов (по модели и датам выпуска)
+SALES = "602ac32d-19c0-4b41-88e0-e3ce8a7e80b7"      # новые машины, вышедшие на дорогу, по месяцам и моделям
+EV_DISTRICT = "07421a4e-5b12-4444-9173-5ca297b31f79" # электромобили по районам
+ACCIDENTS = {2020: "70a93f04-2ffe-4b02-a062-a818600a5b67", 2021: "6957e7c2-6d68-4332-bbc8-2ee8d5ba6bd6",
+             2022: "ede3f02a-f9aa-4a6f-9eca-4c11a06f0043", 2023: "ae0f1679-139f-4e69-a869-a60d5d76518b",
+             2024: "05d14adb-fe54-49f7-b7ce-f30348e2d959"}   # ДТП с пострадавшими (ЦСБ), марки машин там нет
+ACC_DICT = "c557fe0c-5f18-41ff-b756-44d26ed4aee4"
 HISTORY = "56063a99-8a3e-4ff4-912e-5966c0279bad"   # пробег на последнем тесте + дата первой регистрации
 
 # марка (начало названия производителя в реестре) → латиница; страну сборки отбрасываем
@@ -67,6 +74,14 @@ def norm_model(brand_lat, kinuy):
     if out and re.sub(r"[^A-Z0-9]", "", out[0]).startswith(bw) and len(re.sub(r"[^A-Z0-9]", "", out[0])) > len(bw):
         out[0] = re.sub(r"[^A-Z0-9]", "", out[0])[len(bw):]          # «MAZDA3» → «3»
     return re.sub(r"[^A-Z0-9]", "", "".join(out))
+
+
+def brand_latin(name):
+    """Марка латиницей из английского названия (база отзывов): «MERCEDES BENZ» → Mercedes."""
+    n = (name or "").upper().replace("-", " ")
+    for lat in sorted({b for _, b in BRANDS}, key=len, reverse=True):
+        if n.startswith(lat.upper()): return lat
+    return None
 
 
 def model_key(tozeret_nm, kinuy):
@@ -241,9 +256,59 @@ def main():
             models[key] = m
     all_km.sort()
 
+    # --- отзывные кампании заводов: по модели, с датами выпуска ---
+    for r in fetch(RECALL_ALL, "TOZAR_TEUR,DEGEM,SHNAT_RECALL,BUILD_BEGIN_A,BUILD_END_A,SUG_RECALL,SUG_TAKALA,TEUR_TAKALA,OFEN_TIKUN"):
+        b = brand_latin(r.get("TOZAR_TEUR")); k = norm_model(b, r.get("DEGEM")) if b else ""
+        m = models.get(f"{b}|{k}") if k else None
+        if m is None: continue
+        m.setdefault("rca", []).append([r.get("SHNAT_RECALL") or 0, (r.get("BUILD_BEGIN_A") or "")[:7], (r.get("BUILD_END_A") or "")[:7],
+            (r.get("SUG_TAKALA") or "").strip(), " ".join((r.get("TEUR_TAKALA") or "").split())[:160], (r.get("OFEN_TIKUN") or "").strip()[:40]])
+    for m in models.values():
+        if "rca" in m: m["rca"].sort(key=lambda e: -e[0]); m["rca"] = m["rca"][:30]
+
+    # --- продажи новых машин по месяцам ---
+    sales = collections.Counter(); sales_origin = collections.defaultdict(collections.Counter)
+    sales_model = collections.defaultdict(collections.Counter)          # месяц -> ключ модели -> n
+    for r in fetch(SALES, "sgira_month,sug_degem,tozeret_nm,kinuy_mishari,car_num"):
+        mo = str(r.get("sgira_month") or ""); n = r.get("car_num") or 0
+        if len(mo) != 6 or r.get("sug_degem") not in ("P", "M"): continue
+        sales[mo] += n
+        key = model_key(r.get("tozeret_nm"), r.get("kinuy_mishari"))
+        sales_origin[mo][brand(r.get("tozeret_nm"))] += n
+        if key: sales_model[mo][key] += n
+    months = sorted(sales)
+    last36 = months[-36:]
+    for key, m in models.items():
+        sm = {mo: sales_model[mo][key] for mo in last36 if sales_model[mo].get(key)}
+        if sm: m["s"] = sm
+
+    # --- электромобили по районам ---
+    ev = collections.defaultdict(collections.Counter)
+    for r in fetch(EV_DISTRICT, "mahoz_nm,nafa_nm,baalut,car_num"):
+        ev[(r.get("nafa_nm") or "").strip()][(r.get("baalut") or "").strip()] += r.get("car_num") or 0
+
+    # --- ДТП с пострадавшими (ЦСБ) ---
+    acc = {"years": {}, "hour": [0] * 24, "weekday": [0] * 7, "type": collections.Counter(), "road": collections.Counter(),
+           "rain": 0, "night": 0, "total": 0, "fatal_hour": [0] * 24}
+    for y, res in ACCIDENTS.items():
+        sev = collections.Counter()
+        for r in fetch(res, "HUMRAT_TEUNA,SHAA,YOM_BASHAVUA,SUG_TEUNA,SUG_DEREH,MEZEG_AVIR,YOM_LAYLA"):
+            h = r.get("HUMRAT_TEUNA"); sev[str(h)] += 1; acc["total"] += 1
+            q = r.get("SHAA") or 0
+            if 1 <= q <= 96:
+                acc["hour"][(q - 1) // 4] += 1
+                if h == 1: acc["fatal_hour"][(q - 1) // 4] += 1
+            wd = r.get("YOM_BASHAVUA") or 0
+            if 1 <= wd <= 7: acc["weekday"][wd - 1] += 1
+            acc["type"][str(r.get("SUG_TEUNA"))] += 1; acc["road"][str(r.get("SUG_DEREH"))] += 1
+            if r.get("MEZEG_AVIR") == 2: acc["rain"] += 1
+            if r.get("YOM_LAYLA") == 5: acc["night"] += 1
+        acc["years"][str(y)] = dict(sev)
+    acc["type"] = dict(acc["type"].most_common(10)); acc["road"] = dict(acc["road"])
+
     keep = [b for b, c in sorted(brands.items(), key=lambda kv: -sum(kv[1].values())) if sum(c.values()) >= 300]
     out = {
-        "v": 4,                                   # версия формата; приложение ждёт не ниже Israel.NEED_V
+        "v": 5,                                   # версия формата; приложение ждёт не ниже Israel.NEED_V
         "generated": now.isoformat(),
         "source": "data.gov.il — реестр Минтранса (активные, снятые с дороги, пробег на техосмотре)",
         "years": [y0, now.year],
@@ -256,6 +321,11 @@ def main():
         "km_all": [pct(all_km, q) for q in (0.1, 0.25, 0.5, 0.75, 0.9)] if all_km else [],
         "models": models,
         "newprice": {str(y): wmedian(v) for y, v in sorted(weighted.items()) if sum(w for _, w in v) >= 2000},
+        "sales": {mo: sales[mo] for mo in months if mo >= "201001"},
+        "sales_origin": {mo: dict(sales_origin[mo]) for mo in last36},
+        "sales_top": {mo: [[k, n] for k, n in sales_model[mo].most_common(10)] for mo in months[-24:]},
+        "ev_district": {k: dict(v) for k, v in sorted(ev.items(), key=lambda kv: -sum(kv[1].values()))},
+        "accidents": acc,
         "top": {str(y): [[model_names[i], n] for i, n in c.most_common(10)]
                 for y, c in sorted(model_year.items()) if y >= now.year - 20},
     }

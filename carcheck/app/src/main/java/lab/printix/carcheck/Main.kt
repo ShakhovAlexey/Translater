@@ -532,6 +532,7 @@ fun CarDetails(r: Gov.Report, price: Ai.Price?, busy: Boolean, priceErr: String?
             Row2("Модель", listOf(s("kinuy_mishari"), s("degem_nm")).filter { it.isNotEmpty() }.distinct().joinToString(" · "))
             Row2("Комплектация", tr(s("ramat_gimur")))
             Row2("Год выпуска", s("shnat_yitzur"))
+            SafetyNote(r)
             Row2("На дороге с", dmy(Facts.s(r.history, "rishum_rishon_dt")).ifEmpty { s("moed_aliya_lakvish") })
             Row2("Цвет", tr(s("tzeva_rechev")))
             Row2("Кузов", tr(m("merkav")))
@@ -593,7 +594,7 @@ fun CarDetails(r: Gov.Report, price: Ai.Price?, busy: Boolean, priceErr: String?
 
     }
     Section("📈", "Спрос на модель", badge = Demand.cached(c, r)?.let { "${it.onRoad.sp()} на дорогах" } ?: "") { DemandCard(r); ModelSurvivalNote(r) }
-    Section("🩺", "Болячки и осмотр", badge = ModelIssues.cached(c, r)?.let { "${it.issues.size}" } ?: "") { IssuesCard(r) }
+    Section("🩺", "Болячки и осмотр", badge = ModelIssues.cached(c, r)?.let { "${it.issues.size}" } ?: "") { IssuesCard(r); CarRecallsCard(r) }
     Section("📊", "Расходы и кредит", badge = OwnCost.cached(c, r)?.let { "${it.total.sp()} ₪/мес" } ?: "") {
         CostCard(r, price?.mid ?: 0)
         LoanCard(price?.mid ?: 0)

@@ -133,7 +133,9 @@ fun ModelScreen(key: String, onBack: () -> Unit) {
                 Text("Прайс импортёра без скидок.", color = Pal.Muted, fontSize = 12.sp)
             }
 
+            ModelSalesCard(x, m)
             if (m.recalls.isNotEmpty()) RecallsCard(m)
+            AllRecallsCard(m, null)
             Spacer(Modifier.height(20.dp))
         }
     }
