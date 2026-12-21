@@ -53,3 +53,15 @@ jobs:
             Скачай APK ниже на телефоне и установи. Дальше обновления — внутри приложения.
           files: carcheck/CarCheck-1.0.${{ github.run_number }}.apk
           make_latest: false
+
+      # Маленький файл «какая версия последняя» — приложение читает его без API GitHub (у API лимит 60 запросов в час)
+      - name: Publish latest-version pointer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          N=${{ github.run_number }}
+          SIZE=$(stat -c %s CarCheck-1.0.$N.apk)
+          printf '{"tag":"car-%s","name":"Машина по номеру 1.0.%s","url":"https://github.com/%s/releases/download/car-%s/CarCheck-1.0.%s.apk","size":%s}\n' \
+            "$N" "$N" "${{ github.repository }}" "$N" "$N" "$SIZE" > car-latest.json
+          cat car-latest.json
+          for t in 1 2 3 4 5; do gh release upload market-data car-latest.json --clobber -R ${{ github.repository }} && break; sleep 30; done

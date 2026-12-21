@@ -87,16 +87,31 @@ object Updater {
                 if (latest != null && latest.code > currentCode(c)) State.Available(latest)
                 else if (quiet) State.Idle else State.UpToDate
             } catch (e: Exception) {
-                if (quiet) State.Idle else State.Error("нет связи с GitHub")
+                if (quiet) State.Idle else State.Error(if (e.message == "лимит GitHub") "GitHub временно ограничил проверки — попробуй через час" else "нет связи с GitHub")
             }
         }
     }
 
-    private fun fetchLatest(): Info? {
+    private const val POINTER = "https://github.com/ShakhovAlexey/Translater/releases/download/market-data/car-latest.json"
+
+    /** Сначала маленький файл car-latest.json (без лимитов API), если его нет — список релизов через API. */
+    private fun fetchLatest(): Info? = try { fetchPointer() } catch (e: Exception) { null } ?: fetchApi()
+
+    private fun fetchPointer(): Info? {
+        val conn = (URL(POINTER).openConnection() as HttpURLConnection).apply { connectTimeout = 15000; readTimeout = 20000; instanceFollowRedirects = true }
+        if (conn.responseCode != 200) { conn.disconnect(); return null }
+        val j = org.json.JSONObject(conn.inputStream.bufferedReader().use { it.readText() }); conn.disconnect()
+        val n = j.optString("tag").removePrefix("car-").toLongOrNull() ?: return null
+        return Info(n + 100, j.optString("name"), j.getString("url"), "", j.optLong("size"))
+    }
+
+    private fun fetchApi(): Info? {
         val conn = (URL(API).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15000; readTimeout = 20000
             setRequestProperty("Accept", "application/vnd.github+json")
         }
+        val code = conn.responseCode
+        if (code == 403 || code == 429) { conn.disconnect(); throw IllegalStateException("лимит GitHub") }
         val body = conn.inputStream.bufferedReader().use { it.readText() }
         conn.disconnect()
         val arr = JSONArray(body)
