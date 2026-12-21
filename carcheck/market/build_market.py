@@ -99,11 +99,13 @@ def pct(sorted_vals, q):
     return sorted_vals[min(len(sorted_vals) - 1, int(q * len(sorted_vals)))]
 
 
-def fetch(res, fields, page=32000):
-    """Все строки ресурса, только нужные поля, постранично."""
+def fetch(res, fields, page=32000, filters=None):
+    """Все строки ресурса, только нужные поля, постранично (filters — как в datastore_search)."""
     off, total = 0, None
     while total is None or off < total:
-        q = urllib.parse.urlencode({"resource_id": res, "fields": fields, "limit": page, "offset": off})
+        args = {"resource_id": res, "fields": fields, "limit": page, "offset": off}
+        if filters: args["filters"] = json.dumps(filters, ensure_ascii=False)
+        q = urllib.parse.urlencode(args)
         for attempt in range(6):
             try:
                 d = json.load(urllib.request.urlopen(API + "?" + q, timeout=300))["result"]

@@ -3,3 +3,5 @@ __pycache__/
 km_snapshot.csv.gz
 prev/
 out/
+pricelist.json.gz
+pricehist.json.gz

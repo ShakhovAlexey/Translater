@@ -1,0 +1,44 @@
+name: New car prices (Israel)
+
+# Каждый день: свежий прайс новых машин из Минтранса + история изменений цен.
+# Кладёт pricelist.json.gz и pricehist.json.gz в релиз market-data — их читает «Машина по номеру».
+on:
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+  push:
+    paths:
+      - "carcheck/market/build_prices.py"
+      - ".github/workflows/prices.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: market-data
+  cancel-in-progress: false
+
+jobs:
+  prices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build price list
+        working-directory: carcheck/market
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download market-data -p 'price*.json.gz' -D prev --clobber -R ${{ github.repository }} || echo "прайса ещё нет"
+          python build_prices.py
+      - name: Upload
+        working-directory: carcheck/market
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for f in pricelist.json.gz pricehist.json.gz; do
+            for t in 1 2 3 4 5; do gh release upload market-data "$f" --clobber -R ${{ github.repository }} && break; sleep 60; done
+          done

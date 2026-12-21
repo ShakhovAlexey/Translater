@@ -14,6 +14,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: market-data
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -27,13 +31,18 @@ jobs:
         working-directory: carcheck/market
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download market-data -p 'km*.csv.gz' -D prev -R ${{ github.repository }} || echo "архива пробега ещё нет"
+        run: |
+          gh release download market-data -p 'km*.csv.gz' -D prev -R ${{ github.repository }} || echo "архива пробега ещё нет"
+          gh release download market-data -p 'price*.json.gz' -D prev --clobber -R ${{ github.repository }} || echo "прайса ещё нет"
       - name: Build market.json
         working-directory: carcheck/market
         run: python build_market.py
       - name: Update mileage archive
         working-directory: carcheck/market
         run: python km_archive.py
+      - name: New car price list
+        working-directory: carcheck/market
+        run: python build_prices.py
       - name: Publish
         uses: softprops/action-gh-release@v2
         with:
@@ -50,7 +59,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          for f in out/kmh-*.csv.gz out/km-index.json; do
+          for f in pricelist.json.gz pricehist.json.gz out/kmh-*.csv.gz out/km-index.json; do
             for t in 1 2 3 4 5; do gh release upload market-data "$f" --clobber -R "$REPO" && break; echo "повтор $f"; sleep 60; done
             sleep 3
           done

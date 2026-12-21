@@ -123,6 +123,7 @@ fun ModelScreen(key: String, onBack: () -> Unit) {
                 }
             }
 
+            NewPriceNow(m)
             // цены новой
             if (m.price.isNotEmpty()) Card {
                 SectionTitle("Цена новой у импортёра")
