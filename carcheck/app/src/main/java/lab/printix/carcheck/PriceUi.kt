@@ -32,7 +32,7 @@ import java.util.zip.GZIPInputStream
  */
 class PriceRow(val brand: String, val model: String, val name: String, val year: Int, val price: Int, val importer: String,
                val main: Boolean, val trim: String, val fuel: String, val body: String, val hp: Int, val seats: Int,
-               val agra: Int, val tech: String, val key: String) {
+               val agra: Int, val tech: String, val key: String, val suspicious: Boolean = false) {
     val groupKey get() = "$brand|$model"
     val title get() = if (name.uppercase().startsWith(brand.uppercase())) name else "$brand $name"
 }
@@ -75,7 +75,7 @@ object NewPrices {
         val rows = (0 until arr.length()).map { i ->
             val e = arr.getJSONArray(i)
             PriceRow(e.optString(0), e.optString(1), e.optString(2), e.optInt(3), e.optInt(4), e.optString(5), e.optInt(6) == 1,
-                e.optString(7), e.optString(8), e.optString(9), e.optInt(10), e.optInt(11), e.optInt(12), e.optString(13), e.optString(14))
+                e.optString(7), e.optString(8), e.optString(9), e.optInt(10), e.optInt(11), e.optInt(12), e.optString(13), e.optString(14), e.optInt(16) == 1)
         }
         val hist = h?.optJSONObject("rows")?.let { o ->
             o.keys().asSequence().associateWith { k -> o.getJSONArray(k).let { a -> (0 until a.length()).map { a.getJSONArray(it).let { x -> x.getString(0) to x.getInt(1) } } } }
@@ -112,7 +112,7 @@ fun PriceRowView(p: PriceList, r: PriceRow, showModel: Boolean = false) {
     val ch = p.change(r.key)
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("${r.price.sp()} ₪", color = Pal.Accent, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(118.dp))
+            Text("${r.price.sp()} ₪", color = if (r.suspicious) Pal.Muted else Pal.Accent, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(118.dp))
             Text((if (showModel) "${r.title} " else "") + r.trim.ifBlank { "—" }, color = Pal.Text, fontSize = 14.sp, maxLines = 1, modifier = Modifier.weight(1f))
             ch?.let { (_, old, new) ->
                 val d = (new - old) * 100.0 / old
@@ -122,6 +122,7 @@ fun PriceRowView(p: PriceList, r: PriceRow, showModel: Boolean = false) {
         val spec = listOf(NewPrices.body(c, r), NewPrices.tech(r).ifBlank { NewPrices.fuel(c, r) }, if (r.hp > 0) "${r.hp} л.с." else "",
             if (r.seats > 0) "${r.seats} мест" else "", "${r.year}").filter { it.isNotBlank() }.joinToString(" · ")
         Text(spec, color = Pal.Muted, fontSize = 12.sp)
+        if (r.suspicious) Text("⚠️ похоже на опечатку импортёра в прайсе Минтранса — сильно ниже других цен этой модели", color = Pal.Warn, fontSize = 11.sp)
         Text((if (r.main) "официальный импортёр · " else "параллельный импорт · ") + r.importer, color = if (r.main) Pal.Muted else Pal.Warn,
             fontSize = 11.sp, maxLines = 1)
         ch?.let { (d, old, new) -> Text("с ${dmy8(d)}: было ${old.sp()} ₪ → стало ${new.sp()} ₪", color = Pal.Muted, fontSize = 11.sp) }
@@ -142,6 +143,7 @@ fun PriceTab(onModel: (String) -> Unit = {}) {
     var imp by remember { mutableIntStateOf(0) }
     var open by remember { mutableStateOf<String?>(null) }
     var limit by remember { mutableIntStateOf(30) }
+    var showBad by remember { mutableStateOf(false) }
 
     Card {
         Text("Прайс новых машин", color = Pal.Accent, fontSize = 22.sp, fontWeight = FontWeight.Bold)
@@ -151,7 +153,7 @@ fun PriceTab(onModel: (String) -> Unit = {}) {
 
     // изменения цен за 30 дней
     val since = java.time.LocalDate.now().minusDays(30).format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE)
-    val changes = x.rows.mapNotNull { r -> x.change(r.key)?.takeIf { it.first >= since }?.let { r to it } }
+    val changes = x.rows.filter { !it.suspicious }.mapNotNull { r -> x.change(r.key)?.takeIf { it.first >= since }?.let { r to it } }
     Card {
         SectionTitle("Изменения цен за месяц")
         if (changes.isEmpty()) Text("Пока изменений нет. Историю цен приложение копит с 21.12.2026 — как только импортёр поменяет цену, она появится здесь.",
@@ -170,11 +172,16 @@ fun PriceTab(onModel: (String) -> Unit = {}) {
         PChips(listOf("Все", "Электро", "Гибрид", "Плагин-гибрид", "Бензин", "Дизель", "Кроссовер", "7+ мест"), f) { f = it; limit = 30 }
         PChips(listOf("Сначала дешёвые", "Сначала дорогие", "Больше комплектаций"), sort) { sort = it }
         PChips(listOf("Все импортёры", "Только официальные", "Только параллельный"), imp) { imp = it }
+        val nBad = x.rows.count { it.suspicious }
+        if (nBad > 0) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+            Text("Скрыто подозрительных цен (опечатки импортёров): $nBad", color = Pal.Muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            Switch(checked = showBad, onCheckedChange = { showBad = it })
+        }
     }
 
     val t = q.trim().uppercase().filter { it.isLetterOrDigit() }
     val rows = x.rows.filter { r ->
-        (t.isEmpty() || (r.brand + r.model + r.name).uppercase().filter { it.isLetterOrDigit() }.contains(t)) &&
+        (showBad || !r.suspicious) && (t.isEmpty() || (r.brand + r.model + r.name).uppercase().filter { it.isLetterOrDigit() }.contains(t)) &&
             when (f) {
                 1 -> r.tech == "רכב חשמלי"; 2 -> r.tech == "היברידי רגיל"; 3 -> r.tech == "PLUG IN"
                 4 -> r.fuel == "בנזין" && r.tech == "הנעה רגילה"; 5 -> r.fuel.contains("דיזל")
@@ -183,12 +190,14 @@ fun PriceTab(onModel: (String) -> Unit = {}) {
             when (imp) { 1 -> r.main; 2 -> !r.main; else -> true }
     }
     val groups = rows.groupBy { it.groupKey }.entries.let { g ->
-        when (sort) { 1 -> g.sortedByDescending { e -> e.value.minOf { it.price } }; 2 -> g.sortedByDescending { it.value.size }; else -> g.sortedBy { e -> e.value.minOf { it.price } } }
+        val minOk = { l: List<PriceRow> -> (l.filter { !it.suspicious }.ifEmpty { l }).minOf { it.price } }
+        when (sort) { 1 -> g.sortedByDescending { e -> minOk(e.value) }; 2 -> g.sortedByDescending { it.value.size }; else -> g.sortedBy { e -> minOk(e.value) } }
     }
     Text("Моделей: ${groups.size}, комплектаций: ${rows.size}", color = Pal.Muted, fontSize = 12.sp)
     groups.take(limit).forEach { (k, list) ->
-        val r0 = list.minBy { it.price }
-        val mainMin = list.filter { it.main }.minOfOrNull { it.price }; val parMin = list.filter { !it.main }.minOfOrNull { it.price }
+        val good = list.filter { !it.suspicious }.ifEmpty { list }
+        val r0 = good.minBy { it.price }
+        val mainMin = good.filter { it.main }.minOfOrNull { it.price }; val parMin = good.filter { !it.main }.minOfOrNull { it.price }
         Card {
             Row(Modifier.fillMaxWidth().clickable { open = if (open == k) null else k }, verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -215,7 +224,7 @@ fun NewPriceNow(m: ModelStat) {
     var p by remember { mutableStateOf(NewPrices.inMemory()) }
     LaunchedEffect(Unit) { NewPrices.load(c)?.let { p = it } }
     val x = p ?: return
-    val list = x.groups[m.fullKey]?.sortedBy { it.price } ?: return
+    val list = x.groups[m.fullKey]?.filter { !it.suspicious }?.sortedBy { it.price }?.ifEmpty { null } ?: return
     var all by remember { mutableStateOf(false) }
     Card {
         SectionTitle("Новая сейчас: ${list.first().price.sp()} – ${list.last().price.sp()} ₪")

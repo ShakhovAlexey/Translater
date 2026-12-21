@@ -49,6 +49,19 @@ for (imp, cd, dg), r in best.items():
                 d.get("kvuzat_agra_cd") or 0, (d.get("technologiat_hanaa_nm") or "").strip(), key, r.get("sug_degem") or ""])
 out.sort(key=lambda e: (e[0], e[1], e[4]))
 
+# подозрительные цены: импортёры иногда ошибаются при вводе (410 000 → 41 000)
+import statistics
+grp = collections.defaultdict(list)
+for e in out: grp[(e[0], e[1])].append(e[4])
+bad = 0
+for e in out:
+    ps = grp[(e[0], e[1])]; med = statistics.median(ps); mx = max(ps); hp = e[10] or 0
+    ice = e[13] not in ("רכב חשמלי", "PLUG IN")                      # у электро мощность большая, а цена бывает низкой
+    sus = (len(ps) >= 3 and e[4] < med * 0.5) or (len(ps) < 3 and e[4] < mx * 0.3) or \
+          (ice and hp >= 250 and e[4] < 80000) or (ice and hp >= 400 and e[4] < 150000)
+    e.append(1 if sus else 0); bad += sus
+print(f"подозрительных цен: {bad}", file=sys.stderr)
+
 # история цен: сравниваем с прошлым прайсом
 month = now.strftime("%Y%m%d")   # дата изменения цены (прайс собирается каждый день)
 hist = {}
@@ -68,7 +81,7 @@ for e in out:
 live = {e[14] for e in out}
 hist = {k: v for k, v in hist.items() if k in live and len(v) > 1}
 
-fields = ["brand", "model", "name", "year", "price", "importer", "main", "trim", "fuel", "body", "hp", "seats", "agra", "tech", "key", "kind"]
+fields = ["brand", "model", "name", "year", "price", "importer", "main", "trim", "fuel", "body", "hp", "seats", "agra", "tech", "key", "kind", "suspicious"]
 json.dump({"v": 1, "generated": now.isoformat(), "fields": fields, "rows": out}, gzip.open("pricelist.json.gz", "wt", encoding="utf-8"),
           ensure_ascii=False, separators=(",", ":"))
 json.dump({"v": 1, "generated": now.isoformat(), "rows": hist}, gzip.open("pricehist.json.gz", "wt", encoding="utf-8"),
