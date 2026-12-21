@@ -186,11 +186,16 @@ object Ai {
             val resp = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
             if (code !in 200..299) {
                 val msg = try { JSONObject(resp).getJSONObject("error").getString("message") } catch (e: Exception) { resp.take(150) }
-                throw AiException(when (code) {
+                throw AiException(when {
+                    msg.contains("credit balance", true) ->
+                        "на ключе Claude API закончились деньги. Пополни баланс: console.anthropic.com → Plans & Billing → Buy credits. Данные Минтранса и Леви Ицхак работают и без этого."
+                    code == 529 || msg.contains("overloaded", true) -> "ИИ сейчас перегружен, попробуй через минуту"
+                    else -> when (code) {
                     401 -> "неверный ключ API"
                     402, 403 -> "нет доступа или закончился баланс"
                     429 -> "слишком много запросов, попробуй позже"
                     else -> "ошибка $code: $msg"
+                    }
                 })
             }
             val arr = JSONObject(resp).getJSONArray("content")
