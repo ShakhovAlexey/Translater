@@ -27,7 +27,7 @@ object Photos {
     fun known(c: Context, plate: String): File? {
         own(c, plate).takeIf { it.exists() }?.let { return it }
         ad(c, plate).takeIf { it.exists() }?.let { return it }
-        return Store.cached(c, "ph3_$plate")?.let { File(it) }?.takeIf { it.exists() }
+        return Store.cached(c, "ph4_$plate")?.let { File(it) }?.takeIf { it.exists() }
     }
 
     /** Сохранить снимок с номером как фото машины (в фоне, с поворотом по EXIF). */
@@ -76,8 +76,10 @@ object Photos {
         val titles = linkedSetOf("$make $two", "$make $one", "$make ${words.take(2).joinToString("") { nice(it) }}",
             "$make $w0", "$make $split", "$make ${w0.replace(Regex("([A-Z]+)(\\d+)"), "$1-$2")}", "$make $head")
         val key = "${make}_${two}_$year".replace(Regex("[^A-Za-z0-9_]"), "_")
-        val exact = File(dir(c), "mdl5_$key.jpg"); val approx = File(dir(c), "mdlx5_$key.jpg")
-        val none = File(dir(c), "mdl5_$key.none")
+        // старые версии поиска фото (mdl3/4/5) могли подобрать не то поколение — удаляем один раз
+        dir(c).listFiles()?.filter { it.name.startsWith("mdl") && !it.name.startsWith("mdl6_") && !it.name.startsWith("mdlx6_") }?.forEach { it.delete() }
+        val exact = File(dir(c), "mdl6_$key.jpg"); val approx = File(dir(c), "mdlx6_$key.jpg")
+        val none = File(dir(c), "mdl6_$key.none")
         if (none.exists() && System.currentTimeMillis() - none.lastModified() > 3L * 24 * 3600 * 1000) none.delete()
         if (!exact.exists() && !approx.exists() && !none.exists()) {
             var fallback: String? = null; var found: String? = null
@@ -99,7 +101,7 @@ object Photos {
             }
         }
         val f = if (exact.exists()) exact else if (approx.exists()) approx else null
-        f?.also { Store.putCached(c, "ph3_${r.plate}", it.absolutePath) }
+        f?.also { Store.putCached(c, "ph4_${r.plate}", it.absolutePath) }
     }
 
     /** Поиск статьи Википедии, если точное название не подошло: первый результат, где есть марка. */
@@ -118,34 +120,59 @@ object Photos {
      * null — статьи нет. Нужное поколение: блок «Infobox automobile» с годами выпуска, куда попадает год машины,
      * или фото в тексте статьи, в имени файла которого есть год рядом с годом машины.
      */
-    private fun articleImage(title: String, year: Int): Pair<String?, String?>? {
-        if (year < 1990) return null
+    private fun wikitext(title: String): String? {
         val d = JSONObject(http("https://en.wikipedia.org/w/api.php?action=query&format=json&redirects=1&prop=revisions&rvprop=content&rvslots=main&titles=" +
             URLEncoder.encode(title, "UTF-8")))
         val pages = d.optJSONObject("query")?.optJSONObject("pages") ?: return null
         val page = pages.optJSONObject(pages.keys().next()) ?: return null
         if (page.has("missing")) return null
-        val text = page.optJSONArray("revisions")?.optJSONObject(0)?.optJSONObject("slots")?.optJSONObject("main")?.optString("*") ?: return null
+        return page.optJSONArray("revisions")?.optJSONObject(0)?.optJSONObject("slots")?.optJSONObject("main")?.optString("*")
+    }
+
+    private class Gen(val lo: Int, val hi: Int, val file: String)
+    private val imgRe = Regex("""\|\s*image\s*=\s*(?:\[\[)?(?:File:|Image:)?([^\n|\]]+\.(?:jpe?g|png|webp))""", RegexOption.IGNORE_CASE)
+
+    /** Блоки «Infobox automobile»: годы выпуска и фото каждого. */
+    private fun gensOf(text: String): List<Gen> {
         val now = java.time.LocalDate.now().year
-        val imgRe = Regex("""\|\s*image\s*=\s*(?:\[\[)?(?:File:|Image:)?([^\n|\]]+\.(?:jpe?g|png|webp))""", RegexOption.IGNORE_CASE)
-        data class Gen(val lo: Int, val hi: Int, val file: String)
-        var top: String? = null
-        val gens = text.split(Regex("""\{\{\s*Infobox automobile""", RegexOption.IGNORE_CASE)).drop(1).mapNotNull { raw ->
+        return text.split(Regex("""\{\{\s*Infobox automobile""", RegexOption.IGNORE_CASE)).drop(1).mapNotNull { raw ->
             val blk = raw.take(4000)
             val img = imgRe.find(blk)?.groupValues?.get(1)?.trim() ?: return@mapNotNull null
-            if (top == null) top = img
             val prod = Regex("""\|\s*production\s*=\s*([^\n]+)""").find(blk)?.groupValues?.get(1)
-                ?: Regex("""\|\s*model_years\s*=\s*([^\n]+)""").find(blk)?.groupValues?.get(1) ?: return@mapNotNull null
+                ?: Regex("""\|\s*model_years\s*=\s*([^\n]+)""").find(blk)?.groupValues?.get(1) ?: return@mapNotNull Gen(0, 0, img)
             val yrs = Regex("""(19\d\d|20\d\d)""").findAll(prod).map { it.value.toInt() }.toList()
-            if (yrs.isEmpty()) return@mapNotNull null
-            Gen(yrs.min(), if (prod.contains("present", true)) now + 1 else yrs.max(), img)
+            if (yrs.isEmpty()) Gen(0, 0, img) else Gen(yrs.min(), if (prod.contains("present", true)) now + 1 else yrs.max(), img)
         }
-        // в одной статье несколько поколений — берём подходящее; если блок один на всю историю модели, он не «поколение»
-        val gen = gens.filter { year in it.lo..it.hi && (gens.size > 1 || it.hi - it.lo <= 12) }.maxByOrNull { it.lo }?.file
+    }
+
+    /**
+     * Статья Википедии о модели. Возвращает (фото нужного поколения или null, общее фото статьи или null);
+     * null — статьи нет. Нужное поколение ищем так:
+     *  1) блок «Infobox automobile» в самой статье, куда попадает год машины;
+     *  2) отдельные статьи поколений по ссылкам «Main article» (например, «Nissan Sentra (B17)»);
+     *  3) фото в тексте статьи, имя файла которого НАЧИНАЕТСЯ с года рядом с годом машины («2017 Nissan Sentra …»).
+     */
+    private fun articleImage(title: String, year: Int): Pair<String?, String?>? {
+        if (year < 1990) return null
+        val text = wikitext(title) ?: return null
+        val gens = gensOf(text)
+        val top = gens.firstOrNull()?.file
+        fun pick(list: List<Gen>, single: Boolean) =
+            list.filter { year in it.lo..it.hi && (single || list.size > 1 || it.hi - it.lo <= 12) }.maxByOrNull { it.lo }?.file
+        var gen = pick(gens, false)
+        if (gen == null) {
+            val subs = Regex("""\{\{\s*(?:Main|Main article|Further)\s*\|([^}]+)\}\}""", RegexOption.IGNORE_CASE).findAll(text)
+                .flatMap { m -> m.groupValues[1].split('|').map { it.trim() } }
+                .filter { it.isNotBlank() && !it.contains('=') && it != title }
+                .distinct().take(10).toList()
+            val found = subs.mapNotNull { t -> try { wikitext(t) } catch (e: Exception) { null } }
+                .flatMap { gensOf(it).take(1) }
+            gen = pick(found, true)
+        }
         val bad = listOf("interior", "dashboard", "engine", "badge", "logo", "wheel", "rear", "seat", "trunk", "detail", "cockpit", "motor", "inside")
         val inText = gen ?: Regex("""\[\[(?:File|Image):([^|\]]+\.(?:jpe?g|png|webp))""", RegexOption.IGNORE_CASE).findAll(text)
             .map { it.groupValues[1].trim() }
-            .mapNotNull { f -> Regex("""(19\d\d|20\d\d)""").find(f)?.value?.toInt()?.let { y -> f to y } }
+            .mapNotNull { f -> Regex("""^(19\d\d|20\d\d)[ _-]""").find(f)?.groupValues?.get(1)?.toInt()?.let { y -> f to y } }
             .filter { (f, y) -> y in year - 2..year + 1 && bad.none { f.lowercase().contains(it) } }
             .minByOrNull { (_, y) -> kotlin.math.abs(y - year) }?.first
         return (inText?.let { thumb(it) }) to (top?.let { thumb(it) })
@@ -176,7 +203,7 @@ object Photos {
             val list = pages.keys().asSequence().map { pages.getJSONObject(it) }.sortedBy { it.optInt("index", 99) }.toList()
             val hit = list.firstOrNull { p ->
                 val t = p.optString("title").lowercase()
-                t.contains("$y") && t.contains(first) && t.contains(makeL) &&
+                Regex("^file:$y[ _-]").containsMatchIn(t) && t.contains(first) && t.contains(makeL) &&
                     (t.endsWith(".jpg") || t.endsWith(".jpeg")) && bad.none { t.contains(it) }
             } ?: continue
             hit.optJSONArray("imageinfo")?.optJSONObject(0)?.optString("thumburl")?.takeIf { it.isNotBlank() }?.let { return it }

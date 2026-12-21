@@ -19,6 +19,7 @@ object Scoring {
         }
         val hands = r.owners.size
         if (hands == 1) pros += "Одна рука"
+        if (hands > 3) v -= ((hands - 3) * 5).coerceAtMost(20)      // 6 хозяев — это не то же самое, что 4
         if (Facts.noTestYet(r)) pros += "Почти новая, ещё без техосмотра"
         val km = Facts.km(r); val yrs = Facts.yearsOnRoad(r)
         if (km != null && yrs != null && yrs > 0.5) {
