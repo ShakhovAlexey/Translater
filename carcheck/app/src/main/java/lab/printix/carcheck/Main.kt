@@ -412,7 +412,10 @@ fun ResultScreen(plate: String, onBack: () -> Unit) {
                 Ru.remember(c, withContext(Dispatchers.IO) { Ai.translate(c, miss) }); trTick++
             } catch (_: Exception) {}
         }
-        val fresh = cached != null && cached.priceMid > 0 && System.currentTimeMillis() - cached.time < 7L * 24 * 3600 * 1000
+        // оценки до 21.12.2026 считались без цены Леви — пересчитать; и пересчитать, если цена Леви появилась позже оценки
+        val leviT = Levi.get(c, plate)?.time ?: 0L
+        val fresh = cached != null && cached.priceMid > 0 && System.currentTimeMillis() - cached.time < 7L * 24 * 3600 * 1000 &&
+            cached.priceTime > 1797850800000L && cached.priceTime > leviT
         if (fresh) price = Ai.Price(cached!!.priceLow, cached.priceHigh, cached.priceMid, cached.note, emptyList())
         else if (r.car != null && Store.apiKey(c).isNotEmpty() && Store.autoPrice(c)) loadPrice(r)
     }
@@ -493,6 +496,12 @@ fun CarDetails(r: Gov.Report, price: Ai.Price?, busy: Boolean, priceErr: String?
                 price != null -> {
                     Text("≈ ${price.mid.sp()} ₪", color = Pal.Accent, fontSize = 30.sp, fontWeight = FontWeight.Bold)
                     Text("вилка ${price.low.sp()} – ${price.high.sp()} ₪", color = Pal.Text, fontSize = 15.sp)
+                    Levi.get(c, r.plate)?.takeIf { it.price > 0 }?.let { lv ->
+                        val d = (price.mid - lv.price) * 100.0 / lv.price
+                        if (kotlin.math.abs(d) > 20) Text("⚠️ Оценка ИИ на ${"%.0f".format(kotlin.math.abs(d))}% ${if (d < 0) "ниже" else "выше"} Леви Ицхака" +
+                            (if (lv.base == lv.price) " (базовая цена). Нажми «Обновить» у Леви — он пересчитает с пробегом и руками; на его цену и ориентируйся." else ". Ориентируйся на Леви."),
+                            color = Pal.Warn, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+                    }
                     if (price.note.isNotBlank()) Text(price.note, color = Pal.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
                     if (price.sources.isNotEmpty()) Text("Смотрел: " + price.sources.joinToString(", "), color = Pal.Muted, fontSize = 12.sp)
                     Text("Оценка ИИ, ориентир — проверь в мехироне.", color = Pal.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))

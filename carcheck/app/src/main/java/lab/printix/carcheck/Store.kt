@@ -32,12 +32,12 @@ object Store {
         val cur = checks(c, plate); cache(c).edit().putStringSet("chk_$plate", if (item in cur) cur - item else cur + item).apply()
     }
 
-    class Item(val plate: String, val title: String, val time: Long, val priceMid: Long, val priceLow: Long, val priceHigh: Long, val note: String)
+    class Item(val plate: String, val title: String, val time: Long, val priceMid: Long, val priceLow: Long, val priceHigh: Long, val note: String, val priceTime: Long = 0)
 
     fun history(c: Context): List<Item> {
         val arr = try { JSONArray(sp(c).getString("history", "[]")) } catch (e: Exception) { JSONArray() }
         return (0 until arr.length()).map { arr.getJSONObject(it) }.map {
-            Item(it.getString("p"), it.optString("t"), it.optLong("ts"), it.optLong("mid"), it.optLong("lo"), it.optLong("hi"), it.optString("n"))
+            Item(it.getString("p"), it.optString("t"), it.optLong("ts"), it.optLong("mid"), it.optLong("lo"), it.optLong("hi"), it.optString("n"), it.optLong("pts"))
         }
     }
 
@@ -48,11 +48,11 @@ object Store {
         val list = history(c).filter { it.plate != plate }.toMutableList()
         list.add(0, Item(plate, title, System.currentTimeMillis(),
             price?.mid ?: old?.priceMid ?: 0, price?.low ?: old?.priceLow ?: 0, price?.high ?: old?.priceHigh ?: 0,
-            price?.note ?: old?.note ?: ""))
+            price?.note ?: old?.note ?: "", if (price != null) System.currentTimeMillis() else old?.priceTime ?: 0))
         val arr = JSONArray()
         list.take(100).forEach {
             arr.put(JSONObject().put("p", it.plate).put("t", it.title).put("ts", it.time)
-                .put("mid", it.priceMid).put("lo", it.priceLow).put("hi", it.priceHigh).put("n", it.note))
+                .put("mid", it.priceMid).put("lo", it.priceLow).put("hi", it.priceHigh).put("n", it.note).put("pts", it.priceTime))
         }
         sp(c).edit().putString("history", arr.toString()).apply()
     }
@@ -61,7 +61,7 @@ object Store {
         val arr = JSONArray()
         history(c).filter { it.plate != plate }.forEach {
             arr.put(JSONObject().put("p", it.plate).put("t", it.title).put("ts", it.time)
-                .put("mid", it.priceMid).put("lo", it.priceLow).put("hi", it.priceHigh).put("n", it.note))
+                .put("mid", it.priceMid).put("lo", it.priceLow).put("hi", it.priceHigh).put("n", it.note).put("pts", it.priceTime))
         }
         sp(c).edit().putString("history", arr.toString()).apply()
     }
