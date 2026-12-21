@@ -20,7 +20,7 @@ class AiException(msg: String) : Exception(msg)
  */
 object Ai {
     const val FAST = "claude-haiku-5-5"
-    const val SMART = "claude-opus-5-5"
+    const val SMART = "claude-sonnet-5-5"   // вдвое дешевле Opus, для оценки цены и болячек хватает
 
     class Price(val low: Long, val high: Long, val mid: Long, val note: String, val sources: List<String>)
 
