@@ -2,9 +2,8 @@ name: Market data (Israel)
 
 # Раз в месяц пересчитывает сводку «Рынок Израиля» из открытого реестра Минтранса
 # и кладёт market.json в релиз market-data — приложение «Машина по номеру» скачивает его оттуда.
+# Расписание — в carcheck-schedule.yml в ГЛАВНОЙ ветке: GitHub запускает cron только оттуда.
 on:
-  schedule:
-    - cron: "17 3 3 * *"
   workflow_dispatch:
   push:
     paths:

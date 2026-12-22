@@ -9,6 +9,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,7 +77,7 @@ object NewPrices {
             val e = arr.getJSONArray(i)
             PriceRow(e.optString(0), e.optString(1), e.optString(2), e.optInt(3), e.optInt(4), e.optString(5), e.optInt(6) == 1,
                 e.optString(7), e.optString(8), e.optString(9), e.optInt(10), e.optInt(11), e.optInt(12), e.optString(13), e.optString(14), e.optInt(16) == 1)
-        }
+        }.distinctBy { listOf(it.groupKey, it.trim, it.price, it.hp, it.seats, it.year, it.importer, it.fuel, it.tech) } // в прайсе одна комплектация бывает под 2–3 кодами
         val hist = h?.optJSONObject("rows")?.let { o ->
             o.keys().asSequence().associateWith { k -> o.getJSONArray(k).let { a -> (0 until a.length()).map { a.getJSONArray(it).let { x -> x.getString(0) to x.getInt(1) } } } }
         } ?: emptyMap()
@@ -137,18 +138,19 @@ fun PriceTab(onModel: (String) -> Unit = {}) {
     LaunchedEffect(Unit) { NewPrices.load(c)?.let { p = it } ?: run { if (p == null) err = true } }
     val x = p
     if (x == null) { if (err) Text("Не удалось скачать прайс. Проверь интернет.", color = Pal.Bad) else Busy("Скачиваю прайс новых машин…"); return }
-    var q by remember { mutableStateOf("") }
-    var f by remember { mutableIntStateOf(0) }
-    var sort by remember { mutableIntStateOf(0) }
-    var imp by remember { mutableIntStateOf(0) }
-    var open by remember { mutableStateOf<String?>(null) }
-    var limit by remember { mutableIntStateOf(30) }
-    var showBad by remember { mutableStateOf(false) }
+    var q by rememberSaveable { mutableStateOf("") }
+    var f by rememberSaveable { mutableIntStateOf(0) }
+    var sort by rememberSaveable { mutableIntStateOf(0) }
+    var imp by rememberSaveable { mutableIntStateOf(0) }
+    var open by rememberSaveable { mutableStateOf<String?>(null) }
+    var limit by rememberSaveable { mutableIntStateOf(30) }
+    var showBad by rememberSaveable { mutableStateOf(false) }
 
     Card {
         Text("Прайс новых машин", color = Pal.Accent, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Text("${x.rows.size.sp()} комплектаций · прайс от ${dmy(x.generated)} · обновляется каждый день. Это официальные цены импортёров без скидок — в салоне можно торговаться.",
             color = Pal.Muted, fontSize = 12.sp)
+        StaleNote(x.generated, 4)
     }
 
     // изменения цен за 30 дней

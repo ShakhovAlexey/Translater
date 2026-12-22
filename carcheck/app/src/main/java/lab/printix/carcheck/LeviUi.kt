@@ -46,13 +46,13 @@ fun LeviCard(r: Gov.Report) {
             if (lp.note.isNotBlank()) Text(lp.note, color = Pal.Muted, fontSize = 13.sp)
             Text("от " + SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(Date(lp.time)), color = Pal.Muted, fontSize = 12.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                OutlinedButton(onClick = { Levi.auto(c, r.plate, Facts.km(r) ?: 0, r.owners.size, r.owners.map { it.second })?.let { m -> Toast.makeText(c, m, Toast.LENGTH_LONG).show() } ?: Unit }) { Text("Обновить", color = Pal.Text) }
+                OutlinedButton(onClick = { Levi.auto(c, r.plate, Facts.km(r) ?: 0, Facts.hands(r), r.owners.map { it.second })?.let { m -> Toast.makeText(c, m, Toast.LENGTH_LONG).show() } ?: Unit }) { Text("Обновить", color = Pal.Text) }
                 TextButton(onClick = { Levi.clear(c, r.plate) }) { Text("Убрать", color = Pal.Muted) }
             }
         } else {
             Text("Главная цена для торга в Израиле. Приложение само спросит её в Леви Ицхаке и вернётся сюда.",
                 color = Pal.Muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 6.dp))
-            LeviAutoButton(r.plate, Facts.km(r) ?: 0, r.owners.size, r.owners.map { it.second })
+            LeviAutoButton(r.plate, Facts.km(r) ?: 0, Facts.hands(r), r.owners.map { it.second })
             Text("Не сработало? Вручную: «Открыть» → скриншот цены → «Поделиться» → «Машина по номеру».",
                 color = Pal.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
             TextButton(onClick = { Levi.open(c, r.plate) }) { Text("Открыть Леви Ицхак вручную", color = Pal.Muted) }

@@ -31,7 +31,7 @@ fun NegotiateCard(r: Gov.Report) {
     val c = LocalContext.current
     val scope = rememberCoroutineScope()
     var asking by remember { mutableStateOf(SavedListing.price(c, r.plate).takeIf { it > 0 }?.toString() ?: "") }
-    var data by remember { mutableStateOf(Negotiate.cached(c, r.plate)) }
+    var data by remember { mutableStateOf(Negotiate.cached(c, r)) }
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
     var showRu by remember { mutableStateOf(false) }
@@ -108,7 +108,6 @@ fun CompareScreen(plates: List<String>, onOpen: (String) -> Unit, onBack: () -> 
             if (rs == null) { Busy("Загружаю машины…"); return@Column }
 
             // таблица: строки — параметры, столбцы — машины
-            val colW = 132.dp
             fun best(values: List<Long?>, lowIsGood: Boolean): Int? {
                 val v = values.withIndex().filter { it.value != null && it.value!! > 0 }
                 if (v.size < 2) return null
@@ -117,25 +116,27 @@ fun CompareScreen(plates: List<String>, onOpen: (String) -> Unit, onBack: () -> 
             val asking = rs.map { SavedListing.price(c, it.plate).takeIf { p -> p > 0 } }
             val est = rs.map { Levi.reference(c, it.plate, null)?.first }
             val km = rs.map { Facts.km(it)?.toLong() }
-            val hands = rs.map { it.owners.size.toLong().takeIf { n -> n > 0 } }
+            val hands = rs.map { Facts.hands(it).toLong().takeIf { n -> n > 0 } }
             val cost = rs.map { OwnCost.cached(c, it)?.total }
             val risk = rs.map { r -> (Facts.flags(c, r).sumOf { it.level } + SavedListing.mismatches(c, r.plate).sumOf { it.level }).toLong() }
             val year = rs.map { it.car?.optInt("shnat_yitzur")?.toLong() }
 
             Card {
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                Row(Modifier.fillMaxWidth()) {
                     Column {
-                        @Composable fun label(t: String) = Text(t, color = Pal.Muted, fontSize = 13.sp, modifier = Modifier.width(96.dp).height(40.dp).padding(top = 10.dp))
-                        Spacer(Modifier.height(64.dp))
+                        @Composable fun label(t: String) = Text(t, color = Pal.Muted, fontSize = 13.sp, modifier = Modifier.width(66.dp).height(40.dp).padding(top = 10.dp))
+                        Spacer(Modifier.height(78.dp))
                         listOf("Год", "Просят", "Мехирон", "Пробег", "Рук", "В месяц", "Риск").forEach { label(it) }
                     }
                     rs.forEachIndexed { i, r ->
-                        Column(Modifier.width(colW), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Column(Modifier.height(64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                PlateBadge(r.plate, big = false)
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Column(Modifier.height(78.dp).padding(horizontal = 3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(Plate.pretty(r.plate), color = androidx.compose.ui.graphics.Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
+                                    modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Pal.Accent).padding(horizontal = 6.dp, vertical = 4.dp))
+                                Spacer(Modifier.height(5.dp))
                                 Text(Facts.title(c, r).substringBeforeLast(' '), color = Pal.Text, fontSize = 12.sp, maxLines = 2, textAlign = TextAlign.Center)
                             }
-                            @Composable fun cell(t: String, good: Boolean) = Text(t, color = if (good) Pal.Ok else Pal.Text, fontSize = 14.sp,
+                            @Composable fun cell(t: String, good: Boolean) = Text(t, color = if (good) Pal.Ok else Pal.Text, fontSize = 13.sp, maxLines = 1,
                                 fontWeight = if (good) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.height(40.dp).padding(top = 10.dp))
                             cell(year[i]?.toString() ?: "—", best(year, false) == i)
                             cell(asking[i]?.let { "${it.sp()} ₪" } ?: "—", best(asking, true) == i)
@@ -144,8 +145,8 @@ fun CompareScreen(plates: List<String>, onOpen: (String) -> Unit, onBack: () -> 
                             cell(hands[i]?.toString() ?: "—", best(hands, true) == i)
                             cell(cost[i]?.let { "${it.sp()} ₪" } ?: "—", best(cost, true) == i)
                             val rv = risk[i]
-                            Text(when { rv >= 4 -> "⛔ высокий"; rv >= 2 -> "⚠️ средний"; else -> "✅ низкий" }, fontSize = 14.sp,
-                                color = when { rv >= 4 -> Pal.Bad; rv >= 2 -> Pal.Warn; else -> Pal.Ok }, modifier = Modifier.height(40.dp).padding(top = 10.dp))
+                            Text(when { rv >= 4 -> "высокий"; rv >= 2 -> "средний"; Facts.unknown(r).isNotEmpty() -> "мало данных"; else -> "низкий" }, fontSize = 13.sp, maxLines = 1,
+                                color = when { rv >= 4 -> Pal.Bad; rv >= 2 || Facts.unknown(r).isNotEmpty() -> Pal.Warn; else -> Pal.Ok }, fontWeight = FontWeight.SemiBold, modifier = Modifier.height(40.dp).padding(top = 10.dp))
                             TextButton(onClick = { onOpen(r.plate) }) { Text("Открыть", color = Pal.Accent) }
                         }
                     }

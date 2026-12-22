@@ -145,7 +145,7 @@ fun ListingScreen(initialImages: List<Uri>, initialText: String, onOpenCar: (Str
                     cmp("Модель", "${l.make} ${l.model}".trim(), if (car != null) "${Facts.make(c, r)} ${Facts.s(car, "kinuy_mishari")}" else "")
                     cmp("Год", l.year.takeIf { it > 0 }?.toString() ?: "", Facts.s(car, "shnat_yitzur"))
                     cmp("Пробег", l.km.takeIf { it > 0 }?.let { "${it.sp()} км" } ?: "", Facts.km(r)?.let { "${it.sp()} км (тест ${dmy(Facts.s(car, "mivchan_acharon_dt"))})" } ?: "")
-                    cmp("Рука", l.hand.takeIf { it > 0 }?.toString() ?: "", r.owners.size.takeIf { it > 0 }?.toString() ?: "")
+                    cmp("Рука", l.hand.takeIf { it > 0 }?.toString() ?: "", Facts.hands(r).takeIf { it > 0 }?.toString() ?: "")
                     cmp("Прошлое", mapOf("private" to "частная", "leasing" to "лизинг", "rental" to "прокат", "company" to "компания")[l.origin] ?: "",
                         r.owners.map { Ru.tr(c, it.second) }.distinct().joinToString(", "))
                     cmp("Цвет", l.color, Ru.tr(c, Facts.s(car, "tzeva_rechev")))

@@ -2,9 +2,8 @@ name: New car prices (Israel)
 
 # Каждый день: свежий прайс новых машин из Минтранса + история изменений цен.
 # Кладёт pricelist.json.gz и pricehist.json.gz в релиз market-data — их читает «Машина по номеру».
+# Расписание — в carcheck-schedule.yml в ГЛАВНОЙ ветке: GitHub запускает cron только оттуда.
 on:
-  schedule:
-    - cron: "41 4 * * *"
   workflow_dispatch:
   push:
     paths:

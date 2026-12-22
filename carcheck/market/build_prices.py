@@ -58,6 +58,7 @@ for e in out:
     ps = grp[(e[0], e[1])]; med = statistics.median(ps); mx = max(ps); hp = e[10] or 0
     ice = e[13] not in ("רכב חשמלי", "PLUG IN")                      # у электро мощность большая, а цена бывает низкой
     sus = (len(ps) >= 3 and e[4] < med * 0.5) or (len(ps) < 3 and e[4] < mx * 0.3) or \
+          (not e[6] and e[4] < 80000) or \
           (ice and hp >= 250 and e[4] < 80000) or (ice and hp >= 400 and e[4] < 150000)
     e.append(1 if sus else 0); bad += sus
 print(f"подозрительных цен: {bad}", file=sys.stderr)

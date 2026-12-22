@@ -109,7 +109,7 @@ object ListingCheck {
                 out += Mismatch(2, "Пробег занижен: в объявлении ${l.km.sp()} км, а на тесте ${testDate?.dmy() ?: ""} уже было ${testKm.sp()} км")
             else if (testDate != null) {
                 val days = ChronoUnit.DAYS.between(testDate, LocalDate.now()).coerceAtLeast(0)
-                val perDay = Facts.yearsOnRoad(r)?.takeIf { it > 0.5 }?.let { testKm / (it * 365.25) } ?: 40.0
+                val perDay = Facts.kmPerYear(r)?.let { it / 365.25 } ?: 40.0
                 val expected = perDay * days
                 val driven = l.km - testKm
                 if (days > 150 && expected > 3000 && driven < expected * 0.3)
@@ -119,9 +119,9 @@ object ListingCheck {
         } else if (l.km > 0) out += Mismatch(0, "Пробег проверить не по чему: в базе нет данных теста")
 
         // руки
-        if (l.hand > 0 && r.owners.isNotEmpty()) {
-            val n = r.owners.size
-            if (n > l.hand) out += Mismatch(2, "Рук больше, чем написано: в объявлении «יד ${l.hand}», в базе $n владения")
+        if (l.hand > 0 && Facts.hands(r) > 0) {
+            val n = Facts.hands(r)
+            if (n > l.hand) out += Mismatch(2, "Рук больше, чем в объявлении: написано «יד ${l.hand}», а в базе $n (без перекупщиков)")
             else if (n < l.hand) out += Mismatch(0, "В объявлении «יד ${l.hand}», в базе $n — продавец считает иначе, не страшно")
             else out += Mismatch(0, "Число рук сходится: ${l.hand}")
         }

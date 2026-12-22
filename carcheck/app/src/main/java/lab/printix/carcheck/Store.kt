@@ -49,6 +49,10 @@ object Store {
         list.add(0, Item(plate, title, System.currentTimeMillis(),
             price?.mid ?: old?.priceMid ?: 0, price?.low ?: old?.priceLow ?: 0, price?.high ?: old?.priceHigh ?: 0,
             price?.note ?: old?.note ?: "", if (price != null) System.currentTimeMillis() else old?.priceTime ?: 0))
+        write(c, list)
+    }
+
+    private fun write(c: Context, list: List<Item>) {
         val arr = JSONArray()
         list.take(100).forEach {
             arr.put(JSONObject().put("p", it.plate).put("t", it.title).put("ts", it.time)
@@ -57,12 +61,8 @@ object Store {
         sp(c).edit().putString("history", arr.toString()).apply()
     }
 
-    fun remove(c: Context, plate: String) {
-        val arr = JSONArray()
-        history(c).filter { it.plate != plate }.forEach {
-            arr.put(JSONObject().put("p", it.plate).put("t", it.title).put("ts", it.time)
-                .put("mid", it.priceMid).put("lo", it.priceLow).put("hi", it.priceHigh).put("n", it.note).put("pts", it.priceTime))
-        }
-        sp(c).edit().putString("history", arr.toString()).apply()
-    }
+    fun remove(c: Context, plate: String) = write(c, history(c).filter { it.plate != plate })
+    /** Вернуть случайно удалённую на прежнее место. */
+    fun restore(c: Context, item: Item, index: Int) =
+        write(c, history(c).filter { it.plate != item.plate }.toMutableList().apply { add(index.coerceIn(0, size), item) })
 }

@@ -39,7 +39,12 @@ object Gov {
         val model: JSONObject?,
         val prices: List<JSONObject>,
         val recalls: List<JSONObject>,
+        val failed: List<String> = emptyList(), // базы, которые не ответили: «нет данных» ≠ «чисто»
     )
+
+    private val recent = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Report>>()
+    /** Отчёт, загруженный меньше 10 минут назад, — чтобы «назад» открывался сразу. */
+    fun recent(plate: String): Report? = recent[plate]?.takeIf { System.currentTimeMillis() - it.first < 600_000 }?.second
 
     fun search(resource: String, filters: Map<String, Any>, limit: Int = 50): List<JSONObject> {
         val f = JSONObject(filters).toString()
@@ -57,28 +62,31 @@ object Gov {
         } finally { conn.disconnect() }
     }
 
-    private fun safe(resource: String, filters: Map<String, Any>, limit: Int = 50) =
-        try { search(resource, filters, limit) } catch (e: Exception) { emptyList() }
-
-    suspend fun lookup(plate: String): Report = withContext(Dispatchers.IO) {
+    suspend fun lookup(plate: String): Report = recent(plate) ?: withContext(Dispatchers.IO) {
         val num = plate.toLong()
+        val failed = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+        fun safe(resource: String, filters: Map<String, Any>, limit: Int, what: String): List<JSONObject> {
+            repeat(2) { try { return search(resource, filters, limit) } catch (_: Exception) {} }
+            failed += what; return emptyList()
+        }
         coroutineScope {
             val active = async { search(ACTIVE, mapOf("mispar_rechev" to num), 1) } // эта база обязательна: ошибка = нет связи
-            val history = async { safe(HISTORY, mapOf("mispar_rechev" to num), 1) }
-            val owners = async { safe(OWNERS, mapOf("mispar_rechev" to num), 100) }
-            val recalls = async { safe(RECALLS, mapOf("MISPAR_RECHEV" to num), 50) }
-            val extra = async { safe(ACTIVE_EXTRA, mapOf("mispar_rechev" to num), 1) }
+            val history = async { safe(HISTORY, mapOf("mispar_rechev" to num), 1, "пробег и переделки") }
+            val owners = async { safe(OWNERS, mapOf("mispar_rechev" to num), 100, "владельцы") }
+            val recalls = async { safe(RECALLS, mapOf("MISPAR_RECHEV" to num), 50, "отзывные кампании") }
+            val extra = async { safe(ACTIVE_EXTRA, mapOf("mispar_rechev" to num), 1, "фаркоп") }
 
             var car = active.await().firstOrNull()
             var status = "active"
             if (car == null) {
                 val alt = listOf(
-                    async { "inactive" to safe(INACTIVE, mapOf("mispar_rechev" to num), 1) },
-                    async { "cancelled" to safe(CANCELLED, mapOf("mispar_rechev" to num), 1) },
-                    async { "import" to safe(PERSONAL_IMPORT, mapOf("mispar_rechev" to num), 1) },
-                    async { "inactive" to safe(INACTIVE_NOCODE, mapOf("mispar_rechev" to num), 1) },
+                    async { "inactive" to safe(INACTIVE, mapOf("mispar_rechev" to num), 1, "реестр") },
+                    async { "cancelled" to safe(CANCELLED, mapOf("mispar_rechev" to num), 1, "реестр") },
+                    async { "import" to safe(PERSONAL_IMPORT, mapOf("mispar_rechev" to num), 1, "реестр") },
+                    async { "inactive" to safe(INACTIVE_NOCODE, mapOf("mispar_rechev" to num), 1, "реестр") },
                 ).map { it.await() }
                 val hit = alt.firstOrNull { it.second.isNotEmpty() }
+                if (hit == null && "реестр" in failed) throw Exception("реестр не ответил") // это не «номер не найден»
                 car = hit?.second?.first(); status = hit?.first ?: "notfound"
             }
 
@@ -87,8 +95,8 @@ object Gov {
             if (car != null && car.has("degem_cd") && !car.isNull("degem_cd")) {
                 val key = mapOf("tozeret_cd" to car.optLong("tozeret_cd"), "degem_cd" to car.optLong("degem_cd"),
                     "shnat_yitzur" to car.optInt("shnat_yitzur"))
-                val m = async { safe(MODELS, key, 20) }
-                val p = async { safe(PRICES, key, 20) }
+                val m = async { safe(MODELS, key, 20, "оснащение") }
+                val p = async { safe(PRICES, key, 20, "цена новой") }
                 val trim = car.optString("ramat_gimur").trim()
                 val ms = m.await()
                 model = ms.firstOrNull { it.optString("ramat_gimur").trim().equals(trim, true) } ?: ms.firstOrNull()
@@ -96,7 +104,8 @@ object Gov {
             }
 
             val own = owners.await().map { it.optInt("baalut_dt") to it.optString("baalut").trim() }.sortedBy { it.first }
-            Report(plate, car, status, extra.await().firstOrNull(), history.await().firstOrNull(), own, model, prices, recalls.await())
+            Report(plate, car, status, extra.await().firstOrNull(), history.await().firstOrNull(), own, model, prices, recalls.await(), failed.toList())
+                .also { if (failed.isEmpty()) recent[plate] = System.currentTimeMillis() to it }
         }
     }
 }

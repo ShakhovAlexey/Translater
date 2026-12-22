@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,46 +36,46 @@ fun MarketScreen(onOpen: (String) -> Unit, onBack: () -> Unit, onModel: (String)
     val c = LocalContext.current
     Market.version.intValue
     val cars = remember(Market.version.intValue) { Market.all(c) }
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var sub by rememberSaveable { mutableIntStateOf(0) }
 
     Column(Modifier.fillMaxSize()) {
         Header("Рынок", onBack, action = {
-            if (cars.isNotEmpty()) TextButton(onClick = {
+            if (tab == 2 && cars.isNotEmpty()) TextButton(onClick = {
                 val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "Моя база машин")
                     .putExtra(Intent.EXTRA_TEXT, Market.csv(cars))
                 c.startActivity(Intent.createChooser(i, "Выгрузить таблицу").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }) { Text("Выгрузить", color = Pal.Accent) }
         })
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (tab >= 2) Card {
-                Text("${cars.size} машин в базе", color = Pal.Accent, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                Text(if (cars.size < 20) "Каждая проверенная машина с ценой попадает сюда сама. Закономерности станут надёжными примерно после 20–30 машин."
-                     else "Сравнение по сохранности цены: сколько % от цены новой (у импортёра) машина теряет в среднем за год.",
-                    color = Pal.Muted, fontSize = 13.sp)
-                if (cars.isNotEmpty()) {
-                    val l = cars.map { it.lossPerYear }.filter { !it.isNaN() }
-                    if (l.isNotEmpty()) Text("В среднем по базе: −${f1(l.average())}% в год", color = Pal.Text, fontSize = 15.sp, modifier = Modifier.padding(top = 6.dp))
-                }
-            }
-
-            // переключатель
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("Израиль", "Прайс", "Модели", "Марки", "Факторы", "Мои").forEachIndexed { i, t ->
-                    Text(t, color = if (tab == i) Color(0xFF1A1400) else Pal.Text, fontSize = 13.sp, maxLines = 1, softWrap = false,
-                        modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(if (tab == i) Pal.Accent else Pal.Card)
-                            .clickable { tab = i }.padding(horizontal = 12.dp, vertical = 8.dp))
-                }
-            }
-
+        // вкладки закреплены: не уезжают при прокрутке, у каждой своё место прокрутки
+        Tabs(listOf("Израиль", "Прайс", "Моя база"), tab, Modifier.padding(horizontal = 16.dp)) { tab = it }
+        val scrolls = List(3) { rememberScrollState() }
+        Column(Modifier.fillMaxSize().padding(top = 10.dp).verticalScroll(scrolls[tab]).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             when (tab) {
                 0 -> IsraelTab(onModel)
                 1 -> PriceTab(onModel)
-                2 -> GroupList(Market.byModel(cars), "Модели: кто лучше держит цену")
-                3 -> GroupList(Market.byMake(cars), "Марки: кто лучше держит цену")
-                4 -> FactorsCard(cars)
-                5 -> if (cars.isEmpty()) Text("Открой несколько машин и узнай цену — они появятся здесь.", color = Pal.Muted) else AllCars(cars, onOpen)
+                else -> {
+                    Card {
+                        Text("${cars.size} машин в базе", color = Pal.Accent, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                        Text(if (cars.size < 20) "Каждая проверенная машина с ценой попадает сюда сама. Закономерности станут надёжными примерно после 20–30 машин."
+                             else "Сравнение по сохранности цены: сколько % от цены новой (у импортёра) машина теряет в среднем за год.",
+                            color = Pal.Muted, fontSize = 13.sp)
+                        val l = cars.map { it.lossPerYear }.filter { !it.isNaN() }
+                        if (l.isNotEmpty()) Text("В среднем по базе: −${f1(l.average())}% в год", color = Pal.Text, fontSize = 15.sp, modifier = Modifier.padding(top = 6.dp))
+                    }
+                    if (cars.isEmpty()) Text("Открой несколько машин и узнай цену — они появятся здесь.", color = Pal.Muted)
+                    else {
+                        SubTabs(listOf("Машины", "Модели", "Марки", "Что влияет на цену"), sub) { sub = it }
+                        when (sub) {
+                            0 -> AllCars(cars, onOpen)
+                            1 -> GroupList(Market.byModel(cars), "Модели: кто лучше держит цену")
+                            2 -> GroupList(Market.byMake(cars), "Марки: кто лучше держит цену")
+                            else -> FactorsCard(cars)
+                        }
+                        if (sub in 1..2) RetentionChart(cars)
+                    }
+                }
             }
-            if (tab in 2..3) RetentionChart(cars)
             Spacer(Modifier.height(24.dp))
         }
     }

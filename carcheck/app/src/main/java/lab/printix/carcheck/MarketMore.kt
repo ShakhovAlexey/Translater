@@ -47,7 +47,7 @@ private fun Bars(values: List<Pair<String, Int>>, height: Int = 100, highlight: 
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.fillMaxWidth().height(((height - 16) * v.toFloat() / max).dp).clip(RoundedCornerShape(2.dp))
                     .background(if (i == highlight) Pal.Ok else color))
-                Text(if (i % labelEvery == 0) label else "", color = Pal.Muted, fontSize = 8.sp, maxLines = 1, softWrap = false)
+                Text(if (i % labelEvery == 0) label else "", color = Pal.Muted, fontSize = 8.sp, maxLines = 1, softWrap = false, modifier = Modifier.wrapContentWidth(unbounded = true))
             }
         }
     }
@@ -56,7 +56,7 @@ private fun Bars(values: List<Pair<String, Int>>, height: Int = 100, highlight: 
 @Composable
 private fun HBar(name: String, v: Int, max: Int, right: String, color: Color = Pal.Accent) {
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(name, color = Pal.Text, fontSize = 13.sp, maxLines = 1, modifier = Modifier.width(150.dp))
+        Text(name, color = Pal.Text, fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.width(150.dp).padding(end = 6.dp))
         Box(Modifier.weight(1f).height(10.dp)) {
             Box(Modifier.fillMaxWidth(v.toFloat() / max.coerceAtLeast(1)).fillMaxHeight().clip(RoundedCornerShape(5.dp)).background(color))
         }

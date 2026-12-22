@@ -15,7 +15,7 @@ import java.time.LocalDate
 class AiException(msg: String) : Exception(msg)
 
 /**
- * Claude API. Оценка цены — Opus с веб-поиском (сложная задача),
+ * Claude API. Оценка цены — Sonnet с веб-поиском (сложная задача),
  * перевод слов и чтение номера с фото — Haiku (простые задачи).
  */
 object Ai {
@@ -37,7 +37,7 @@ object Ai {
             appendLine("Год выпуска: ${s("shnat_yitzur")}, на дороге с: ${Facts.s(r.history, "rishum_rishon_dt").ifEmpty { s("moed_aliya_lakvish") }}")
             appendLine("Топливо: ${s("sug_delek_nm")}, двигатель: ${m("nefah_manoa")} см³, ${m("koah_sus")} л.с., автомат: ${m("automatic_ind")}, кузов: ${m("merkav")}")
             appendLine("Пробег на последнем тесте: ${km ?: "неизвестно"} км, дата теста: ${s("mivchan_acharon_dt")}")
-            appendLine("Текущее владение: ${s("baalut")}. История владений (ГГГГММ:тип): ${owners.ifEmpty { "нет данных" }}")
+            appendLine("Текущее владение: ${s("baalut")}. Рук: ${Facts.hands(r)} (סוחר — перекупщик, рукой не считается). История владений (ГГГГММ:тип): ${owners.ifEmpty { "нет данных" }}")
             appendLine("Происхождение: ${Facts.s(r.history, "mkoriut_nm").ifEmpty { "обычное" }}")
             appendLine("Перекраска: ${r.history?.optInt("shnui_zeva_ind") == 1}, газ: ${r.history?.optInt("gapam_ind") == 1}, изменения конструкции: ${r.history?.optInt("shinui_mivne_ind") == 1}")
             appendLine("Официальная цена новой у импортёра (год выпуска): ${np?.let { "${it.first}–${it.second} ₪" } ?: "нет данных"}")

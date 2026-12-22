@@ -47,6 +47,7 @@ object Ru {
         "אקספנג" to "Xpeng", "ליפמוטור" to "Leapmotor", "זיקר" to "Zeekr", "אורה" to "ORA", "ג'אקו" to "Jaecoo", "אומודה" to "Omoda",
         "סמארט" to "Smart", "ג'י.איי.סי" to "GAC", "דונגפנג" to "Dongfeng", "צ'אנג יאנג" to "Chang Yang", "צ'אנגאן" to "Changan",
         "לינק אנד קו" to "Lynk & Co", "אייווייס" to "Aiways", "סרס" to "Seres", "ווי" to "Wey", "האבאל" to "Haval",
+        "פרארי" to "Ferrari", "למבורגיני" to "Lamborghini", "מזארטי" to "Maserati", "יגואר" to "Jaguar", "קאדילק" to "Cadillac", "בנטלי" to "Bentley",
         // цвета
         "לבן" to "белый", "שנהב לבן" to "белый (слоновая кость)", "שן פיל" to "слоновая кость", "שחור" to "чёрный",
         "כסף" to "серебристый", "כסוף" to "серебристый", "אפור" to "серый", "כחול" to "синий", "תכלת" to "голубой",
@@ -103,6 +104,20 @@ class Flag(val level: Int, val text: String) // 2 — красный, 1 — жё
 object Facts {
     fun s(j: JSONObject?, k: String) = j?.optString(k)?.takeIf { it.isNotBlank() && it != "null" }?.trim() ?: ""
 
+    /** Сколько «рук»: перекупщик (סוחר) рукой не считается — так же считают в Израиле и в мехиронах. */
+    fun hands(r: Gov.Report): Int = r.owners.count { it.second != "סוחר" }
+    fun dealers(r: Gov.Report): Int = r.owners.count { it.second == "סוחר" }
+
+    /** Чего о машине не знаем (нет в базе или база не ответила) — это не повод писать «чисто». */
+    fun unknown(r: Gov.Report): List<String> {
+        if (r.car == null) return emptyList()
+        val out = mutableListOf<String>()
+        if (km(r) == null && !noTestYet(r)) out += "пробег"
+        if (hands(r) == 0) out += "число рук"
+        if ("отзывные кампании" in r.failed) out += "отзывные кампании"
+        return out
+    }
+
     fun title(c: Context, r: Gov.Report): String {
         val car = r.car ?: return "Номер ${Plate.pretty(r.plate)}"
         val make = make(c, r)
@@ -129,13 +144,22 @@ object Facts {
         return Ru.dict(last)?.takeIf { it != last } ?: ""
     }
 
-    fun yearsOnRoad(r: Gov.Report): Double? {
-        val first = s(r.history, "rishum_rishon_dt").takeIf { it.length >= 10 }?.let { LocalDate.parse(it.take(10)) }
+    private fun firstRoad(r: Gov.Report): LocalDate? =
+ s(r.history, "rishum_rishon_dt").takeIf { it.length >= 10 }?.let { LocalDate.parse(it.take(10)) }
             ?: s(r.car, "moed_aliya_lakvish").let { Regex("""(\d{4})-(\d{1,2})""").find(it) }
                 ?.let { LocalDate.of(it.groupValues[1].toInt(), it.groupValues[2].toInt().coerceIn(1, 12), 1) }
             ?: r.car?.optInt("shnat_yitzur")?.takeIf { it > 1900 }?.let { LocalDate.of(it, 7, 1) }
-            ?: return null
-        return ChronoUnit.DAYS.between(first, LocalDate.now()) / 365.25
+
+    fun yearsOnRoad(r: Gov.Report): Double? = firstRoad(r)?.let { ChronoUnit.DAYS.between(it, LocalDate.now()) / 365.25 }
+
+    /** Пробег в год. Пробег с техосмотра делим на срок ДО ТЕСТА, а не до сегодня — иначе он занижен (и у сводки рынка так же). */
+    fun kmPerYear(r: Gov.Report): Double? {
+        val km = km(r) ?: return null
+        val first = firstRoad(r) ?: return null
+        val fromTest = (r.history?.optInt("kilometer_test_aharon") ?: 0) > 0
+        val end = s(r.car, "mivchan_acharon_dt").takeIf { fromTest && it.length >= 10 }?.let { LocalDate.parse(it.take(10)) } ?: LocalDate.now()
+        val y = ChronoUnit.DAYS.between(first, end) / 365.25
+        return if (y > 0.5) km / y else null
     }
 
     /** Периоды владения: подряд идущие записи одного типа — одно владение. */
@@ -182,11 +206,10 @@ object Facts {
         if ("השכרה" in types || origin == "השכרה") f += Flag(1, "Была в прокате (השכרה)")
         if ("החכר" in types || origin == "החכר") f += Flag(1, "Была в лизинге (ליסינג)")
         if (origin.isNotEmpty() && origin !in listOf("השכרה", "החכר")) f += Flag(1, "Происхождение: ${Ru.tr(c, origin)}")
-        val hands = r.owners.size
+        val hands = hands(r)
         if (hands >= 4) f += Flag(1, "Много владельцев: $hands")
-        val km = km(r); val yrs = yearsOnRoad(r)
-        if (km != null && yrs != null && yrs > 0.5) {
-            val perYear = km / yrs
+        val perYear = kmPerYear(r); val yrs = yearsOnRoad(r)
+        if (perYear != null && yrs != null) {
             if (perYear > 25000) f += Flag(1, "Большой пробег: ~${perYear.toInt().sp()} км в год")
             else if (perYear < 7000 && yrs > 3) f += Flag(0, "Маленький пробег: ~${perYear.toInt().sp()} км в год — проверь, что он правдивый")
         }
@@ -197,7 +220,10 @@ object Facts {
             if (h.optInt("shinui_zmig_ind") == 1) f += Flag(0, "Меняли размер шин")
         }
         if (r.recalls.isNotEmpty()) f += Flag(1, "Не выполнено отзывных кампаний (ריקול): ${r.recalls.size}")
-        if (f.none { it.level > 0 } && r.car != null) f += Flag(0, "Явных красных флагов в открытых базах нет")
+        val unk = unknown(r)
+        if (r.failed.isNotEmpty()) f += Flag(0, "Сейчас не ответили базы: ${r.failed.joinToString(", ")}. Открой машину ещё раз позже.")
+        if (unk.isNotEmpty()) f += Flag(0, "Неизвестно: ${unk.joinToString(", ")}. Спроси у продавца и проверь документы." )
+        if (f.none { it.level > 0 } && unk.isEmpty() && r.car != null) f += Flag(0, "Явных красных флагов в открытых базах нет")
         return f.sortedByDescending { it.level }
     }
 
@@ -208,7 +234,8 @@ object Facts {
 }
 
 fun LocalDate.dmy() = "%02d.%02d.%d".format(dayOfMonth, monthValue, year)
-fun Int.sp() = "%,d".format(this).replace(',', ' ')
-fun Long.sp() = "%,d".format(this).replace(',', ' ')
+// неразрывный пробел: «321 187» не рвётся на две строки
+fun Int.sp() = "%,d".format(java.util.Locale.US, this).replace(',', '\u00A0')
+fun Long.sp() = "%,d".format(java.util.Locale.US, this).replace(',', '\u00A0')
 fun dmy(s: String): String = if (s.length >= 10) try { LocalDate.parse(s.take(10)).dmy() } catch (e: Exception) { s } else s
 @Suppress("unused") fun ym(s: String) = try { YearMonth.parse(s) } catch (e: Exception) { null }

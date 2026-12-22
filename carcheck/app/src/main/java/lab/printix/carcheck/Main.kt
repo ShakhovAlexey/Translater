@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,15 +64,16 @@ object Pal {
     val Text = Color(0xFFE8EEF4)
     val Muted = Color(0xFF8A9BAD)
     val Line = Color(0xFF2A3A4A)
+    val Edge = Color(0xFF4A5E73)     // рамки полей и выключенных переключателей
     val Ok = Color(0xFF4CD27A)
     val Warn = Color(0xFFFFB020)
     val Bad = Color(0xFFF2667A)
 }
 
-private val scheme = darkColorScheme(
+internal val scheme = darkColorScheme(
     primary = Pal.Accent, onPrimary = Color(0xFF1A1400), background = Pal.Bg, surface = Pal.Card,
     onBackground = Pal.Text, onSurface = Pal.Text, surfaceVariant = Pal.Card2, onSurfaceVariant = Pal.Muted,
-    secondaryContainer = Color(0xFF3A3010), onSecondaryContainer = Pal.Accent, outline = Pal.Line
+    secondaryContainer = Color(0xFF3A3010), onSecondaryContainer = Pal.Accent, outline = Pal.Edge, surfaceContainerHighest = Pal.Card2
 )
 
 sealed class Screen {
@@ -95,7 +97,7 @@ class MainActivity : ComponentActivity() {
         KmStore.app = applicationContext
         Updater.check(this, quiet = true)
         handle(intent)
-        setContent { MaterialTheme(colorScheme = scheme) { App(shared) } }
+        setContent { CarTheme { App(shared) } }
     }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handle(intent) }
@@ -125,26 +127,35 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun App(shared: MutableState<Screen?>) {
     val ctx = LocalContext.current
-    var screen by remember { mutableStateOf<Screen>(Screen.Home) }
-    LaunchedEffect(shared.value) { shared.value?.let { screen = it; shared.value = null } }
-    if (screen != Screen.Home) BackHandler { screen = if (screen is Screen.Model) Screen.Market else Screen.Home }
+    // стек экранов: «назад» возвращает туда, откуда пришёл, с той же прокруткой и вкладкой
+    val stack = remember { mutableStateListOf<Screen>(Screen.Home) }
+    val holder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    fun key(i: Int) = "$i-${stack[i]}"
+    fun push(s: Screen) { if (stack.last() != s) stack.add(s) }
+    fun back() { if (stack.size > 1) { holder.removeState(key(stack.lastIndex)); stack.removeAt(stack.lastIndex) } }
+    /** Заменить промежуточный экран (фото, выбор, импорт) результатом: возвращаться в него незачем. */
+    fun swap(s: Screen) { back(); push(s) }
+    LaunchedEffect(shared.value) { shared.value?.let { push(it); shared.value = null } }
+    BackHandler(enabled = stack.size > 1) { back() }
     Surface(Modifier.fillMaxSize(), color = Pal.Bg) {
-        Box(Modifier.systemBarsPadding()) {
-            when (val s = screen) {
-                Screen.Home -> HomeScreen(onPhoto = { screen = Screen.Photo(it) }, onPlate = { screen = Screen.Result(it) },
-                    onSettings = { screen = Screen.Settings }, onListing = { screen = Screen.Listing(emptyList(), "") },
-                    onCompare = { screen = Screen.Compare(it) }, onMarket = { screen = Screen.Market })
-                is Screen.Compare -> CompareScreen(s.plates, onOpen = { screen = Screen.Result(it) }, onBack = { screen = Screen.Home })
-                is Screen.Listing -> ListingScreen(s.images, s.text, onOpenCar = { screen = Screen.Result(it) }, onBack = { screen = Screen.Home })
-                is Screen.Shared -> SharedChoice(s.uris, onPlate = { screen = Screen.Photo(s.uris[0]) },
-                    onListing = { screen = Screen.Listing(s.uris, "") }, onLevi = { screen = Screen.LeviImport(s.uris[0]) },
-                    onBack = { screen = Screen.Home })
-                Screen.Market -> MarketScreen(onOpen = { screen = Screen.Result(it) }, onBack = { screen = Screen.Home }, onModel = { screen = Screen.Model(it) })
-                is Screen.Model -> ModelScreen(s.key, onBack = { screen = Screen.Market })
-                is Screen.LeviImport -> LeviImportScreen(s.uri, onDone = { screen = Screen.Result(it) }, onBack = { screen = Screen.Home })
-                is Screen.Photo -> PhotoScreen(s.uri, onPlate = { Photos.saveOwn(ctx, s.uri, it); screen = Screen.Result(it) }, onBack = { screen = Screen.Home })
-                is Screen.Result -> ResultScreen(s.plate, onBack = { screen = Screen.Home })
-                Screen.Settings -> SettingsScreen(onBack = { screen = Screen.Home })
+        Box(Modifier.systemBarsPadding().imePadding()) {
+            holder.SaveableStateProvider(key(stack.lastIndex)) {
+                when (val s = stack.last()) {
+                    Screen.Home -> HomeScreen(onPhoto = { push(Screen.Photo(it)) }, onPlate = { push(Screen.Result(it)) },
+                        onSettings = { push(Screen.Settings) }, onListing = { push(Screen.Listing(emptyList(), "")) },
+                        onCompare = { push(Screen.Compare(it)) }, onMarket = { push(Screen.Market) })
+                    is Screen.Compare -> CompareScreen(s.plates, onOpen = { push(Screen.Result(it)) }, onBack = { back() })
+                    is Screen.Listing -> ListingScreen(s.images, s.text, onOpenCar = { push(Screen.Result(it)) }, onBack = { back() })
+                    is Screen.Shared -> SharedChoice(s.uris, onPlate = { swap(Screen.Photo(s.uris[0])) },
+                        onListing = { swap(Screen.Listing(s.uris, "")) }, onLevi = { swap(Screen.LeviImport(s.uris[0])) },
+                        onBack = { back() })
+                    Screen.Market -> MarketScreen(onOpen = { push(Screen.Result(it)) }, onBack = { back() }, onModel = { push(Screen.Model(it)) })
+                    is Screen.Model -> ModelScreen(s.key, onBack = { back() })
+                    is Screen.LeviImport -> LeviImportScreen(s.uri, onDone = { swap(Screen.Result(it)) }, onBack = { back() })
+                    is Screen.Photo -> PhotoScreen(s.uri, onPlate = { Photos.saveOwn(ctx, s.uri, it); swap(Screen.Result(it)) }, onBack = { back() })
+                    is Screen.Result -> ResultScreen(s.plate, onBack = { back() })
+                    Screen.Settings -> SettingsScreen(onBack = { back() })
+                }
             }
         }
     }
@@ -220,7 +231,8 @@ fun HomeScreen(onPhoto: (Uri) -> Unit, onPlate: (String) -> Unit, onSettings: ()
     var pending by remember { mutableStateOf<Uri?>(null) }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> pending?.let { if (ok) onPhoto(it) } }
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let(onPhoto) }
-    var manual by remember { mutableStateOf("") }
+    var manual by rememberSaveable { mutableStateOf("") }
+    var removed by remember { mutableStateOf<Pair<Store.Item, Int>?>(null) }
     var history by remember { mutableStateOf(Store.history(c)) }
     var picking by remember { mutableStateOf(false) }
     var picked by remember { mutableStateOf(listOf<String>()) }
@@ -230,8 +242,8 @@ fun HomeScreen(onPhoto: (Uri) -> Unit, onPlate: (String) -> Unit, onSettings: ()
             TextButton(onClick = onMarket) { Text("📊 Рынок", color = Pal.Accent) }
             IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, "Настройки", tint = Pal.Muted) }
         })
-        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item { UpdateBanner() }
+        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (Updater.state.value.let { it is Updater.State.Available || it is Updater.State.Downloading || it is Updater.State.Installing }) item { UpdateBanner() }
             if (Store.apiKey(c).isEmpty()) item {
                 Card(Modifier.clickable { onSettings() }) {
                     Text("Нужен ключ Claude API для цены", color = Pal.Warn, fontWeight = FontWeight.SemiBold)
@@ -245,30 +257,30 @@ fun HomeScreen(onPhoto: (Uri) -> Unit, onPlate: (String) -> Unit, onSettings: ()
                 }
             }
             item {
-                OutlinedButton(onClick = { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(18.dp)) {
-                    Text("🖼  Выбрать фото из галереи", fontSize = 16.sp, color = Pal.Text)
-                }
-            }
-            item {
-                OutlinedButton(onClick = onListing, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(18.dp)) {
-                    Text("🔎  Проверить объявление (Yad2 и др.)", fontSize = 16.sp, color = Pal.Text)
-                }
-            }
-            item {
-                Card {
-                    Text("Или введи номер вручную", color = Pal.Muted, fontSize = 13.sp)
-                    Spacer(Modifier.height(6.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(manual, { manual = it.filter { ch -> ch.isDigit() || ch == '-' }.take(10) },
-                            placeholder = { Text("12-345-67") }, singleLine = true, modifier = Modifier.weight(1f),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = { if (Plate.valid(manual)) onPlate(Plate.clean(manual)) }))
-                        Spacer(Modifier.width(8.dp))
-                        Button(onClick = { onPlate(Plate.clean(manual)) }, enabled = Plate.valid(manual), shape = RoundedCornerShape(14.dp)) { Text("Проверить") }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(onClick = { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        modifier = Modifier.weight(1f).height(52.dp), shape = RoundedCornerShape(16.dp), contentPadding = PaddingValues(8.dp)) {
+                        Text("🖼  Из галереи", fontSize = 15.sp, color = Pal.Text, maxLines = 1)
+                    }
+                    OutlinedButton(onClick = onListing, modifier = Modifier.weight(1f).height(52.dp), shape = RoundedCornerShape(16.dp), contentPadding = PaddingValues(8.dp)) {
+                        Text("🔎  Объявление", fontSize = 15.sp, color = Pal.Text, maxLines = 1)
                     }
                 }
             }
+            item {
+                val go = { if (Plate.valid(manual)) onPlate(Plate.clean(manual)) }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PlateInput(manual, { manual = it }, go, Modifier.weight(1f))
+                    Button(onClick = go, enabled = Plate.valid(manual), shape = RoundedCornerShape(14.dp), modifier = Modifier.height(56.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp)) { Text("Найти", fontSize = 16.sp) }
+                }
+            }
+            removed?.let { (item, idx) -> item {
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Pal.Card2).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Удалено: ${item.title}", color = Pal.Muted, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { Store.restore(c, item, idx); history = Store.history(c); removed = null }) { Text("Вернуть", color = Pal.Accent) }
+                }
+            } }
             if (history.isNotEmpty()) item {
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(if (picking) "Выбери 2–3 машины" else "Проверенные машины", color = Pal.Muted, fontSize = 14.sp, modifier = Modifier.weight(1f))
@@ -300,7 +312,7 @@ fun HomeScreen(onPhoto: (Uri) -> Unit, onPlate: (String) -> Unit, onSettings: ()
                     Scoring.cached(c, h.plate)?.let { sc ->
                         Text("$sc", color = Scoring.color(sc), fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp))
                     }
-                    if (picking) Spacer(Modifier.width(4.dp)) else IconButton(onClick = { Store.remove(c, h.plate); history = Store.history(c) }) {
+                    if (picking) Spacer(Modifier.width(4.dp)) else IconButton(onClick = { removed = h to history.indexOf(h); Store.remove(c, h.plate); history = Store.history(c) }) {
                         Icon(Icons.Filled.Delete, "Удалить", tint = Pal.Muted)
                     }
                 }
@@ -377,7 +389,7 @@ fun PhotoScreen(uri: Uri, onPlate: (String) -> Unit, onBack: () -> Unit) {
 fun ResultScreen(plate: String, onBack: () -> Unit) {
     val c = LocalContext.current
     val scope = rememberCoroutineScope()
-    var report by remember { mutableStateOf<Gov.Report?>(null) }
+    var report by remember { mutableStateOf(Gov.recent(plate)) }
     var error by remember { mutableStateOf<String?>(null) }
     var trTick by remember { mutableIntStateOf(0) }
     var price by remember { mutableStateOf<Ai.Price?>(null) }
@@ -414,7 +426,7 @@ fun ResultScreen(plate: String, onBack: () -> Unit) {
         }
         // оценки до 21.12.2026 считались без цены Леви — пересчитать; и пересчитать, если цена Леви появилась позже оценки
         val leviT = Levi.get(c, plate)?.time ?: 0L
-        val fresh = cached != null && cached.priceMid > 0 && System.currentTimeMillis() - cached.time < 7L * 24 * 3600 * 1000 &&
+        val fresh = cached != null && cached.priceMid > 0 && System.currentTimeMillis() - cached.priceTime < 7L * 24 * 3600 * 1000 &&
             cached.priceTime > 1797850800000L && cached.priceTime > leviT
         if (fresh) price = Ai.Price(cached!!.priceLow, cached.priceHigh, cached.priceMid, cached.note, emptyList())
         else if (r.car != null && Store.apiKey(c).isNotEmpty() && Store.autoPrice(c)) loadPrice(r)
@@ -462,7 +474,8 @@ fun CarDetails(r: Gov.Report, price: Ai.Price?, busy: Boolean, priceErr: String?
     val fl = Facts.flags(c, r)
     val nBad = fl.count { it.level == 2 }; val nWarn = fl.count { it.level == 1 }
     Section("⚠️", "На что обратить внимание",
-        badge = if (nBad + nWarn > 0) "${nBad + nWarn}" else "чисто", badgeColor = if (nBad > 0) Pal.Bad else if (nWarn > 0) Pal.Warn else Pal.Ok,
+        badge = if (nBad + nWarn > 0) "${nBad + nWarn}" else if (Facts.unknown(r).isNotEmpty()) "мало данных" else "чисто",
+        badgeColor = if (nBad > 0) Pal.Bad else if (nWarn > 0 || Facts.unknown(r).isNotEmpty()) Pal.Warn else Pal.Ok,
         startOpen = false) {
         // Флаги
         Card {
@@ -489,6 +502,7 @@ fun CarDetails(r: Gov.Report, price: Ai.Price?, busy: Boolean, priceErr: String?
 
     @Suppress("UNUSED_VARIABLE") val lv = Levi.version.intValue
     Section("💰", "Цена и торг", badge = Levi.reference(c, r.plate, price)?.let { (v, src) -> (if (src == "Леви Ицхак") "Л.И. " else "≈ ") + "${v.sp()} ₪" } ?: "") {
+        PriceScale(r, price)
         LeviCard(r)
         // Цена
         if (car != null) Card {
@@ -571,10 +585,12 @@ fun CarDetails(r: Gov.Report, price: Ai.Price?, busy: Boolean, priceErr: String?
             SectionTitle("👥 История владельцев")
             if (r.owners.isEmpty()) Text("Нет данных (база есть только для частных машин с 2017 года)", color = Pal.Muted, fontSize = 14.sp)
             else {
-                Text("Рук: ${r.owners.size}", color = Pal.Text, fontWeight = FontWeight.SemiBold)
-                Facts.ownerPeriods(r).forEachIndexed { i, (date, type) ->
-                    Row2("${i + 1}. с $date", tr(type))
+                Text("Рук: ${Facts.hands(r)}", color = Pal.Text, fontWeight = FontWeight.SemiBold)
+                var n = 0
+                Facts.ownerPeriods(r).forEach { (date, type) ->
+                    if (type == "סוחר") Row2("    с $date", "перекупщик") else { n++; Row2("$n. с $date", tr(type)) }
                 }
+                if (Facts.dealers(r) > 0) Text("Перекупщик рукой не считается: машина у него стоит на продаже.", color = Pal.Muted, fontSize = 12.sp)
             }
         }
 
@@ -587,8 +603,8 @@ fun CarDetails(r: Gov.Report, price: Ai.Price?, busy: Boolean, priceErr: String?
             Row2("Пробег", Facts.km(r)?.let { "${it.sp()} км" } ?: if (fresh) "техосмотра ещё не было" else "нет данных")
             Facts.kmSource(r)?.let { Text("источник: $it", color = Pal.Muted, fontSize = 12.sp) }
             if ((r.history?.optInt("kilometer_test_aharon") ?: 0) <= 0) KmInput(r.plate, fresh)
-            Facts.km(r)?.let { km -> Facts.yearsOnRoad(r)?.takeIf { it > 0.5 }?.let { y -> Row2("В среднем за год", "${(km / y).toInt().sp()} км") } }
-            ModelMarketNote(r, Facts.km(r), Facts.yearsOnRoad(r))
+            Facts.kmPerYear(r)?.let { Row2("В среднем за год", "${it.toInt().sp()} км") }
+            ModelMarketNote(r, Facts.kmPerYear(r)?.toInt())
             KmHistoryBlock(r)
             Row2("Последний тест", if (fresh) "ещё не было (регистрация ${dmy(s("mivchan_acharon_dt"))})" else dmy(s("mivchan_acharon_dt")))
             Row2("Лицензия (רישיון) до", dmy(s("tokef_dt")))
@@ -796,7 +812,7 @@ fun Hero(r: Gov.Report, score: Score?, price: Ai.Price?) {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) scope.launch { withContext(Dispatchers.IO) { Photos.saveOwnNow(c, uri, r.plate) }?.let { photo = null; photo = it } }
     }
-    Box(Modifier.fillMaxWidth().height(210.dp).clip(RoundedCornerShape(20.dp))
+    Box(Modifier.fillMaxWidth().height(if (photo != null) 210.dp else 116.dp).clip(RoundedCornerShape(20.dp))
         .clickable { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
         FileImage(photo, Modifier.fillMaxSize(), 1200)
         if (photo == null) Text("нажми, чтобы добавить фото", color = Pal.Muted, fontSize = 12.sp,
@@ -814,29 +830,21 @@ fun Hero(r: Gov.Report, score: Score?, price: Ai.Price?) {
         }
         Column(Modifier.weight(1f)) {
             Text(Facts.title(c, r), color = Pal.Text, fontSize = 21.sp, fontWeight = FontWeight.Bold)
-            if (car != null) Text(listOf(Ru.tr(c, Facts.s(car, "ramat_gimur")), Ru.tr(c, Facts.s(car, "tzeva_rechev"))).filter { it.isNotBlank() }.joinToString(" · "),
-                color = Pal.Muted, fontSize = 14.sp)
+            if (car != null) Text(listOf(Ru.tr(c, Facts.s(car, "ramat_gimur")), Ru.tr(c, Facts.s(car, "tzeva_rechev")), Ru.tr(c, Facts.s(car, "sug_delek_nm")),
+                when (r.model?.optInt("automatic_ind", -1)) { 1 -> "автомат"; 0 -> "механика"; else -> "" }).filter { it.isNotBlank() }.joinToString(" · "),
+                color = Pal.Muted, fontSize = 13.sp)
             if (score != null) Text(score.verdict, color = score.color, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         }
     }
-    if (car != null) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-        @Composable fun chip(t: String) = Text(t, color = Pal.Text, fontSize = 13.sp,
-            modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Pal.Card).padding(horizontal = 10.dp, vertical = 6.dp))
-        Levi.version.intValue
-        Levi.reference(c, r.plate, price)?.let { (v, src) -> chip((if (src == "Леви Ицхак") "Леви " else "≈ ") + "${v.sp()} ₪") }
-        KmStore.version.intValue
-        Facts.km(r)?.let { chip("${(it / 1000)} т.км") }
-        if (r.owners.isNotEmpty()) chip("рук: ${r.owners.size}")
-        val gear = when (r.model?.optInt("automatic_ind", -1)) { 1 -> "автомат"; 0 -> "механика"; else -> "" }
-        listOf(Ru.tr(c, Facts.s(car, "sug_delek_nm")), gear).filter { it.isNotBlank() }.joinToString(" · ").takeIf { it.isNotBlank() }?.let { chip(it) }
-    }
-    if (score != null && (score.pros.isNotEmpty() || score.cons.isNotEmpty())) Card {
+    if (car != null) KeyTiles(r, price)
+    if (score != null && (score.pros.isNotEmpty() || score.cons.isNotEmpty() || score.unknown.isNotEmpty())) Card {
         @Composable fun line(sign: String, t: String, col: Color) = Row(Modifier.padding(vertical = 3.dp)) {
             Text(sign, color = col, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(20.dp))
             Text(t, color = col, fontSize = 14.sp)
         }
         score.pros.forEach { line("+", it, Pal.Ok) }
         score.cons.forEach { line("–", it, Pal.Bad) }
+        if (score.unknown.isNotEmpty()) line("?", "Неизвестно: ${score.unknown.joinToString(", ")}", Pal.Warn)
     }
 }
 

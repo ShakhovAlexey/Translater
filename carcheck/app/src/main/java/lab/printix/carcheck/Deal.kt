@@ -18,6 +18,8 @@ object SavedListing {
     fun mismatches(c: Context, plate: String): List<Mismatch> {
         val a = get(c, plate)?.optJSONArray("m") ?: return emptyList()
         return (0 until a.length()).map { a.getJSONObject(it) }.map { Mismatch(it.optInt("l"), it.optString("t")) }
+            // старые проверки считали перекупщика за «руку» и могли зря обвинить продавца
+            .filterNot { it.text.startsWith("Рук больше, чем написано") || it.text.startsWith("Много владельцев") }
     }
     private fun get(c: Context, plate: String) = try { Store.cached(c, "lst_$plate")?.takeIf { it.isNotBlank() }?.let { JSONObject(it) } } catch (e: Exception) { null }
 }
@@ -34,7 +36,7 @@ object Negotiate {
         val mism = SavedListing.mismatches(c, r.plate).filter { it.level > 0 }.map { it.text }
         val issues = ModelIssues.cached(c, r)
         val info = buildString {
-            appendLine("Машина: ${Facts.title(c, r)}, ${Facts.s(car, "ramat_gimur")}, пробег на тесте ${Facts.km(r) ?: "?"} км, рук ${r.owners.size}")
+            appendLine("Машина: ${Facts.title(c, r)}, ${Facts.s(car, "ramat_gimur")}, пробег на тесте ${Facts.km(r) ?: "?"} км, рук ${Facts.hands(r)} (перекупщики не считаются)")
             appendLine("Продавец просит: ${if (asking > 0) "${asking.sp()} ₪" else "неизвестно"}")
             appendLine("Мехирон Леви Ицхака: ${Levi.get(c, r.plate)?.let { "${it.price.sp()} ₪ (${it.note})" } ?: "нет"} — если есть, это главный ориентир для торга в Израиле")
             appendLine("Оценка рынка: ${est?.takeIf { it.priceMid > 0 }?.let { "${it.priceLow.sp()}–${it.priceHigh.sp()} ₪, середина ${it.priceMid.sp()}" } ?: "нет"}")
@@ -53,13 +55,14 @@ object Negotiate {
         val a = j.optJSONArray("args") ?: JSONArray()
         val h = Haggle(j.optLong("offer"), j.optLong("target"), j.optLong("walk_away"), (0 until a.length()).map { a.getString(it) },
             j.optString("tips"), j.optString("message_he"), j.optString("message_ru"))
-        Store.putCached(c, "hg_${r.plate}", j.toString())
+        Store.putCached(c, "hg_${r.plate}", j.put("v", 2).toString())
         return h
     }
 
-    fun cached(c: Context, plate: String): Haggle? = try {
-        Store.cached(c, "hg_$plate")?.takeIf { it.isNotBlank() }?.let { s ->
-            val j = JSONObject(s); val a = j.optJSONArray("args") ?: JSONArray()
+    fun cached(c: Context, r: Gov.Report): Haggle? = try {
+        // торг, посчитанный до исправления «рук», для машин с перекупщиками в истории не показываем
+        Store.cached(c, "hg_${r.plate}")?.takeIf { it.isNotBlank() }?.let { JSONObject(it) }?.takeIf { it.optInt("v") >= 2 || Facts.dealers(r) == 0 }?.let { j ->
+            val a = j.optJSONArray("args") ?: JSONArray()
             Haggle(j.optLong("offer"), j.optLong("target"), j.optLong("walk_away"), (0 until a.length()).map { a.getString(it) },
                 j.optString("tips"), j.optString("message_he"), j.optString("message_ru"))
         }
@@ -99,7 +102,7 @@ object Compare {
         val iss = ModelIssues.cached(c, r)
         return buildString {
             appendLine("Номер ${r.plate}: ${Facts.title(c, r)}, ${Facts.s(car, "ramat_gimur")}")
-            appendLine("Пробег ${Facts.km(r) ?: "?"} км, рук ${r.owners.size}, владения: ${r.owners.joinToString(",") { it.second }}")
+            appendLine("Пробег ${Facts.km(r) ?: "?"} км, рук ${Facts.hands(r)} (перекупщики не считаются), владения: ${r.owners.joinToString(",") { it.second }}")
             appendLine("Просят: ${SavedListing.price(c, r.plate).takeIf { it > 0 }?.sp() ?: "?"} ₪, Леви Ицхак: ${Levi.get(c, r.plate)?.price?.sp() ?: "?"} ₪, оценка ИИ: ${est?.priceMid?.takeIf { it > 0 }?.sp() ?: "?"} ₪")
             appendLine("Расходы в месяц: ${cost?.total?.sp() ?: "?"} ₪")
             appendLine("Флаги: ${Facts.flags(c, r).filter { it.level > 0 }.joinToString("; ") { it.text }.ifEmpty { "нет" }}")
