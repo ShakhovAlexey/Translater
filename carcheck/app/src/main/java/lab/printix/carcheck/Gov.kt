@@ -62,7 +62,7 @@ object Gov {
         } finally { conn.disconnect() }
     }
 
-    suspend fun lookup(plate: String): Report = recent(plate) ?: withContext(Dispatchers.IO) {
+    suspend fun lookup(plate: String, fresh: Boolean = false): Report = (if (fresh) null else recent(plate)) ?: withContext(Dispatchers.IO) {
         val num = plate.toLong()
         val failed = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
         fun safe(resource: String, filters: Map<String, Any>, limit: Int, what: String): List<JSONObject> {

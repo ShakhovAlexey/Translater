@@ -87,6 +87,7 @@ sealed class Screen {
     object Market : Screen()
     data class Model(val key: String) : Screen()
     object Settings : Screen()
+    data class Mine(val plate: String) : Screen()
 }
 
 class MainActivity : ComponentActivity() {
@@ -96,6 +97,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         KmStore.app = applicationContext
         Updater.check(this, quiet = true)
+        MyCarWorker.schedule(this)
         handle(intent)
         setContent { CarTheme { App(shared) } }
     }
@@ -104,6 +106,7 @@ class MainActivity : ComponentActivity() {
 
     private fun handle(i: Intent?) {
         i?.getStringExtra("levi_plate")?.let { shared.value = Screen.Result(it); i.removeExtra("levi_plate"); return }
+        i?.getStringExtra("my_car")?.let { shared.value = Screen.Mine(it); i.removeExtra("my_car"); return }
         when (i?.action) {
             Intent.ACTION_SEND -> {
                 val uri = if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
@@ -143,7 +146,7 @@ fun App(shared: MutableState<Screen?>) {
                 when (val s = stack.last()) {
                     Screen.Home -> HomeScreen(onPhoto = { push(Screen.Photo(it)) }, onPlate = { push(Screen.Result(it)) },
                         onSettings = { push(Screen.Settings) }, onListing = { push(Screen.Listing(emptyList(), "")) },
-                        onCompare = { push(Screen.Compare(it)) }, onMarket = { push(Screen.Market) })
+                        onCompare = { push(Screen.Compare(it)) }, onMarket = { push(Screen.Market) }, onMine = { push(Screen.Mine(it)) })
                     is Screen.Compare -> CompareScreen(s.plates, onOpen = { push(Screen.Result(it)) }, onBack = { back() })
                     is Screen.Listing -> ListingScreen(s.images, s.text, onOpenCar = { push(Screen.Result(it)) }, onBack = { back() })
                     is Screen.Shared -> SharedChoice(s.uris, onPlate = { swap(Screen.Photo(s.uris[0])) },
@@ -153,7 +156,8 @@ fun App(shared: MutableState<Screen?>) {
                     is Screen.Model -> ModelScreen(s.key, onBack = { back() })
                     is Screen.LeviImport -> LeviImportScreen(s.uri, onDone = { swap(Screen.Result(it)) }, onBack = { back() })
                     is Screen.Photo -> PhotoScreen(s.uri, onPlate = { Photos.saveOwn(ctx, s.uri, it); swap(Screen.Result(it)) }, onBack = { back() })
-                    is Screen.Result -> ResultScreen(s.plate, onBack = { back() })
+                    is Screen.Result -> ResultScreen(s.plate, onBack = { back() }, onMine = { push(Screen.Mine(s.plate)) })
+                    is Screen.Mine -> MyCarScreen(s.plate, onOpen = { push(Screen.Result(s.plate)) }, onBack = { back() })
                     Screen.Settings -> SettingsScreen(onBack = { back() })
                 }
             }
@@ -226,7 +230,7 @@ fun copy(c: Context, text: String) {
 // ---------- главный экран ----------
 
 @Composable
-fun HomeScreen(onPhoto: (Uri) -> Unit, onPlate: (String) -> Unit, onSettings: () -> Unit, onListing: () -> Unit, onCompare: (List<String>) -> Unit, onMarket: () -> Unit) {
+fun HomeScreen(onPhoto: (Uri) -> Unit, onPlate: (String) -> Unit, onSettings: () -> Unit, onListing: () -> Unit, onCompare: (List<String>) -> Unit, onMarket: () -> Unit, onMine: (String) -> Unit = {}) {
     val c = LocalContext.current
     var pending by remember { mutableStateOf<Uri?>(null) }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> pending?.let { if (ok) onPhoto(it) } }
@@ -244,6 +248,7 @@ fun HomeScreen(onPhoto: (Uri) -> Unit, onPlate: (String) -> Unit, onSettings: ()
         })
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (Updater.state.value.let { it is Updater.State.Available || it is Updater.State.Downloading || it is Updater.State.Installing }) item { UpdateBanner() }
+            items(MyCar.all(c), key = { "my_" + it.plate }) { MyCarHomeCard(it) { onMine(it.plate) } }
             if (Store.apiKey(c).isEmpty()) item {
                 Card(Modifier.clickable { onSettings() }) {
                     Text("Нужен ключ Claude API для цены", color = Pal.Warn, fontWeight = FontWeight.SemiBold)
@@ -386,7 +391,7 @@ fun PhotoScreen(uri: Uri, onPlate: (String) -> Unit, onBack: () -> Unit) {
 // ---------- карточка машины ----------
 
 @Composable
-fun ResultScreen(plate: String, onBack: () -> Unit) {
+fun ResultScreen(plate: String, onBack: () -> Unit, onMine: () -> Unit = {}) {
     val c = LocalContext.current
     val scope = rememberCoroutineScope()
     var report by remember { mutableStateOf(Gov.recent(plate)) }
@@ -433,7 +438,14 @@ fun ResultScreen(plate: String, onBack: () -> Unit) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        Header("Проверка", onBack)
+        val mineVer = MyCar.version.intValue
+        val mine = remember(mineVer) { MyCar.get(c, plate) != null }
+        Header("Проверка", onBack, action = {
+            val rr = report
+            if (rr?.car != null) TextButton(onClick = { if (!mine) MyCar.add(c, rr); onMine() }) {
+                Text(if (mine) "🔔 Моя машина" else "Это моя машина", color = Pal.Accent)
+            }
+        })
         val r = report
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
