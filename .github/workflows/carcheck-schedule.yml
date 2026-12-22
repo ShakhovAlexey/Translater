@@ -1,0 +1,23 @@
+name: CarCheck schedule
+
+# Будильник для «Машины по номеру». GitHub запускает cron только из главной ветки,
+# а сами сборки данных лежат в ветке android-app — отсюда мы их просто запускаем.
+on:
+  schedule:
+    - cron: "41 4 * * *"   # каждый день — прайс новых машин
+    - cron: "17 2 3 * *"   # 3-го числа — сводка рынка и архив пробега
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - if: github.event.schedule != '17 2 3 * *'
+        run: gh workflow run prices.yml --ref android-app -R ${{ github.repository }}
+      - if: github.event.schedule == '17 2 3 * *'
+        run: gh workflow run market.yml --ref android-app -R ${{ github.repository }}
