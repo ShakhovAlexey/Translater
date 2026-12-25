@@ -293,7 +293,7 @@ class TripService : Service() {
                 val hard = kmh > limit + 20
                 if (now - lastBeep > (if (hard) 2500 else 4000)) {
                     lastBeep = now
-                    tone?.startTone(if (hard) ToneGenerator.TONE_PROP_BEEP2 else ToneGenerator.TONE_PROP_BEEP, 300)
+                    Beeper.beep(this, hard)
                 }
             }
         } else closeOver(l.time)

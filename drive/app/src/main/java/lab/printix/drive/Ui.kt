@@ -326,6 +326,22 @@ fun SettingsScreen(back: () -> Unit) {
                     Switch(sound, { sound = it; Prefs.sound = it })
                 }
                 Spacer(Modifier.height(8.dp))
+                var out by remember { mutableStateOf(Prefs.soundOut) }
+                Text("Куда пищать", color = Ink)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip2("Через машину", out == 0) { out = 0; Prefs.soundOut = 0 }
+                    Chip2("Динамик телефона", out == 1) { out = 1; Prefs.soundOut = 1 }
+                }
+                Text(if (out == 0) "Как подсказки Waze: машина приглушит радио и пискнет в колонках. Если машина не подключена — из телефона или наушников."
+                     else "Всегда из самого телефона, даже если подключены машина или наушники. Громкость — как у будильника.",
+                    color = Muted, fontSize = 13.sp)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton({ Beeper.beep(c, false) }) { Text("🔊 Проверить", color = Accent) }
+                    OutlinedButton({ Beeper.beep(c, true) }) { Text("🔊 Сильное", color = Accent) }
+                }
+                Spacer(Modifier.height(8.dp))
                 Text("Пищать, если выше лимита больше чем на $tol км/ч", color = Ink)
                 Slider(tol.toFloat(), { tol = it.roundToInt(); Prefs.tolerance = tol }, valueRange = 0f..15f, steps = 14)
                 Text("Это только для писка. Балл у всех считается одинаково: превышение — больше чем на ${TripService.SCORE_TOL} км/ч.",

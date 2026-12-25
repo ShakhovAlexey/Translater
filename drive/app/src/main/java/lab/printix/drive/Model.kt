@@ -81,6 +81,8 @@ object Prefs {
         get() = p.getInt("tol", 5); set(v) { p.edit().putInt("tol", v).apply() }
     var sound: Boolean
         get() = p.getBoolean("sound", true); set(v) { p.edit().putBoolean("sound", v).apply() }
+    var soundOut: Int   // 0 — как навигатор (через машину), 1 — динамик телефона
+        get() = p.getInt("sout", 0); set(v) { p.edit().putInt("sout", v).apply() }
     var auto: Boolean   // ждать поездку в фоне и стартовать самому
         get() = p.getBoolean("auto", false); set(v) { p.edit().putBoolean("auto", v).apply() }
     var name: String
