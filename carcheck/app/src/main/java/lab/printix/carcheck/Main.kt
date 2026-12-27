@@ -89,6 +89,7 @@ sealed class Screen {
     object Settings : Screen()
     data class Mine(val plate: String) : Screen()
     object Help : Screen()
+    object Find : Screen()
 }
 
 class MainActivity : ComponentActivity() {
@@ -147,9 +148,10 @@ fun App(shared: MutableState<Screen?>) {
                 when (val s = stack.last()) {
                     Screen.Home -> HomeScreen(onPhoto = { push(Screen.Photo(it)) }, onPlate = { push(Screen.Result(it)) },
                         onSettings = { push(Screen.Settings) }, onListing = { push(Screen.Listing(emptyList(), "")) },
-                        onCompare = { push(Screen.Compare(it)) }, onMarket = { push(Screen.Market) }, onMine = { push(Screen.Mine(it)) }, onHelp = { push(Screen.Help) })
+                        onCompare = { push(Screen.Compare(it)) }, onMarket = { push(Screen.Market) }, onMine = { push(Screen.Mine(it)) }, onHelp = { push(Screen.Help) }, onFind = { push(Screen.Find) })
                     is Screen.Compare -> CompareScreen(s.plates, onOpen = { push(Screen.Result(it)) }, onBack = { back() })
-                    is Screen.Listing -> ListingScreen(s.images, s.text, onOpenCar = { push(Screen.Result(it)) }, onBack = { back() })
+                    is Screen.Listing -> ListingScreen(s.images, s.text, onOpenCar = { push(Screen.Result(it)) }, onFind = { push(Screen.Find) }, onBack = { back() })
+                    is Screen.Find -> FinderScreen(onOpenCar = { push(Screen.Result(it)) }, onBack = { back() })
                     is Screen.Shared -> SharedChoice(s.uris, onPlate = { swap(Screen.Photo(s.uris[0])) },
                         onListing = { swap(Screen.Listing(s.uris, "")) }, onLevi = { swap(Screen.LeviImport(s.uris[0])) },
                         onBack = { back() })
@@ -232,7 +234,7 @@ fun copy(c: Context, text: String) {
 // ---------- главный экран ----------
 
 @Composable
-fun HomeScreen(onPhoto: (Uri) -> Unit, onPlate: (String) -> Unit, onSettings: () -> Unit, onListing: () -> Unit, onCompare: (List<String>) -> Unit, onMarket: () -> Unit, onMine: (String) -> Unit = {}, onHelp: () -> Unit = {}) {
+fun HomeScreen(onPhoto: (Uri) -> Unit, onPlate: (String) -> Unit, onSettings: () -> Unit, onListing: () -> Unit, onCompare: (List<String>) -> Unit, onMarket: () -> Unit, onMine: (String) -> Unit = {}, onHelp: () -> Unit = {}, onFind: () -> Unit = {}) {
     val c = LocalContext.current
     var pending by remember { mutableStateOf<Uri?>(null) }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> pending?.let { if (ok) onPhoto(it) } }
@@ -283,8 +285,13 @@ fun HomeScreen(onPhoto: (Uri) -> Unit, onPlate: (String) -> Unit, onSettings: ()
                 }
             }
             item {
-                OutlinedButton(onClick = onHelp, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp)) {
-                    Text("🆘  Помощь на дороге", fontSize = 15.sp, color = Pal.Text)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(onClick = onFind, modifier = Modifier.weight(1f).height(52.dp), shape = RoundedCornerShape(16.dp), contentPadding = PaddingValues(8.dp)) {
+                        Text("🧩  Найти номер", fontSize = 15.sp, color = Pal.Text, maxLines = 1)
+                    }
+                    OutlinedButton(onClick = onHelp, modifier = Modifier.weight(1f).height(52.dp), shape = RoundedCornerShape(16.dp), contentPadding = PaddingValues(8.dp)) {
+                        Text("🆘  На дороге", fontSize = 15.sp, color = Pal.Text, maxLines = 1)
+                    }
                 }
             }
             removed?.let { (item, idx) -> item {

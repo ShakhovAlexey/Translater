@@ -43,7 +43,7 @@ fun LevelRow(level: Int, text: String) {
 // ======================= экран «Проверить объявление» =======================
 
 @Composable
-fun ListingScreen(initialImages: List<Uri>, initialText: String, onOpenCar: (String) -> Unit, onBack: () -> Unit) {
+fun ListingScreen(initialImages: List<Uri>, initialText: String, onOpenCar: (String) -> Unit, onFind: () -> Unit = {}, onBack: () -> Unit) {
     val c = LocalContext.current
     val scope = rememberCoroutineScope()
     var images by remember { mutableStateOf(initialImages) }
@@ -109,6 +109,7 @@ fun ListingScreen(initialImages: List<Uri>, initialText: String, onOpenCar: (Str
                 Button(onClick = { start() }, enabled = busy.isEmpty() && (images.isNotEmpty() || text.isNotBlank()),
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Сверить с базой") }
             }
+            TextButton(onClick = onFind) { Text("Номер закрыт или размыт? Найти по приметам", color = Pal.Accent) }
             if (busy.isNotEmpty()) Busy(busy)
             err?.let {
                 Text(it, color = Pal.Bad)
