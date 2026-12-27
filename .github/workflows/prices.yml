@@ -41,3 +41,8 @@ jobs:
           for f in pricelist.json.gz pricehist.json.gz; do
             for t in 1 2 3 4 5; do gh release upload market-data "$f" --clobber -R ${{ github.repository }} && break; sleep 60; done
           done
+      - name: Update web version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: bash carcheck/web/publish.sh

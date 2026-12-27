@@ -1,0 +1,30 @@
+name: CarCheck web
+
+# Веб-версия «Машины по номеру» для iPhone: ветка gh-pages → GitHub Pages.
+# Каждый день её обновляет prices.yml после свежего прайса.
+on:
+  workflow_dispatch:
+  push:
+    branches: [android-app]
+    paths:
+      - "carcheck/web/**"
+      - ".github/workflows/carweb.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: carweb
+  cancel-in-progress: false
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: bash carcheck/web/publish.sh
