@@ -109,7 +109,7 @@ object Facts {
     fun s(j: JSONObject?, k: String) = j?.optString(k)?.takeIf { it.isNotBlank() && it != "null" }?.trim() ?: ""
 
     /** Сколько «рук»: перекупщик (סוחר) рукой не считается — так же считают в Израиле и в мехиронах. */
-    fun hands(r: Gov.Report): Int = r.owners.count { it.second != "סוחר" }
+    fun hands(r: Gov.Report): Int = if (r.owners.isEmpty()) MyCar.find(r.plate)?.hands ?: 0 else r.owners.count { it.second != "סוחר" }
     fun dealers(r: Gov.Report): Int = r.owners.count { it.second == "סוחר" }
 
     /** Чего о машине не знаем (нет в базе или база не ответила) — это не повод писать «чисто». */
@@ -160,8 +160,9 @@ object Facts {
     fun kmPerYear(r: Gov.Report): Double? {
         val km = km(r) ?: return null
         val first = firstRoad(r) ?: return null
-        val fromTest = (r.history?.optInt("kilometer_test_aharon") ?: 0) > 0
-        val end = s(r.car, "mivchan_acharon_dt").takeIf { fromTest && it.length >= 10 }?.let { LocalDate.parse(it.take(10)) } ?: LocalDate.now()
+        val fromTest = ownKm(r) == null && (r.history?.optInt("kilometer_test_aharon") ?: 0) > 0
+        val end = s(r.car, "mivchan_acharon_dt").takeIf { fromTest && it.length >= 10 }?.let { LocalDate.parse(it.take(10)) }
+            ?: ownKm(r)?.let { java.time.Instant.ofEpochMilli(it.time).atZone(java.time.ZoneId.systemDefault()).toLocalDate() } ?: LocalDate.now()
         val y = ChronoUnit.DAYS.between(first, end) / 365.25
         return if (y > 0.5) km / y else null
     }
@@ -173,7 +174,10 @@ object Facts {
             ym to type
         }
 
-    fun km(r: Gov.Report): Int? = r.history?.optInt("kilometer_test_aharon")?.takeIf { it > 0 } ?: KmStore.get(r.plate)?.km
+    /** Свою машину хозяин знает лучше: его пробег свежее, чем на прошлогоднем тесте. */
+    private fun ownKm(r: Gov.Report): KmInfo? = KmStore.get(r.plate)?.takeIf { it.km >= (r.history?.optInt("kilometer_test_aharon") ?: 0) && MyCar.find(r.plate) != null }
+
+    fun km(r: Gov.Report): Int? = ownKm(r)?.km ?: r.history?.optInt("kilometer_test_aharon")?.takeIf { it > 0 } ?: KmStore.get(r.plate)?.km
 
     /** Машина ещё не проходила техосмотр: «последний тест» в базе = дата регистрации, пробег 0. */
     fun noTestYet(r: Gov.Report): Boolean {
@@ -187,6 +191,7 @@ object Facts {
 
     /** Откуда пробег: «тест Минтранса» или запасной источник. */
     fun kmSource(r: Gov.Report): String? = when {
+        ownKm(r) != null -> ownKm(r)!!.src
         (r.history?.optInt("kilometer_test_aharon") ?: 0) > 0 -> "тест Минтранса"
         else -> KmStore.get(r.plate)?.src
     }
@@ -226,7 +231,7 @@ object Facts {
         if (r.recalls.isNotEmpty()) f += Flag(1, "Не выполнено отзывных кампаний (ריקול): ${r.recalls.size}")
         val unk = unknown(r)
         if (r.failed.isNotEmpty()) f += Flag(0, "Сейчас не ответили базы: ${r.failed.joinToString(", ")}. Открой машину ещё раз позже.")
-        if (unk.isNotEmpty()) f += Flag(0, "Неизвестно: ${unk.joinToString(", ")}. Спроси у продавца и проверь документы." )
+        if (unk.isNotEmpty()) f += Flag(0, "Неизвестно: ${unk.joinToString(", ")}. " + if (MyCar.get(c, r.plate) != null) "Впиши их выше." else "Спроси у продавца и проверь документы.")
         if (f.none { it.level > 0 } && unk.isEmpty() && r.car != null) f += Flag(0, "Явных красных флагов в открытых базах нет")
         return f.sortedByDescending { it.level }
     }

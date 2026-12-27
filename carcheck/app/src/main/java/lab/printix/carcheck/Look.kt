@@ -85,7 +85,7 @@ fun RowScope.Tile(label: String, value: String, sub: String, subColor: Color = P
 @Composable
 fun KeyTiles(r: Gov.Report, price: Ai.Price?) {
     val c = LocalContext.current
-    Levi.version.intValue; KmStore.version.intValue
+    Levi.version.intValue; KmStore.version.intValue; MyCar.version.intValue
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         val ref = Levi.reference(c, r.plate, price)
         val lv = Levi.get(c, r.plate)

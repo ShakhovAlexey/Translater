@@ -37,7 +37,7 @@ private fun dueColor(days: Long) = when { days < 0 -> Pal.Bad; days <= 14 -> Pal
 @Composable
 fun MyCarHomeCard(m: MyCar, onClick: () -> Unit) {
     val c = LocalContext.current
-    val next = m.dues(Store.kmPerYear(c)).firstOrNull()
+    val next = m.dues(c).firstOrNull()
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Pal.Card).clickable(onClick = onClick).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
         FileImage(Photos.known(c, m.plate), Modifier.size(64.dp, 48.dp).clip(RoundedCornerShape(10.dp)), 200)
         Spacer(Modifier.width(12.dp))
@@ -106,7 +106,8 @@ fun MyCarScreen(plate: String, onOpen: () -> Unit, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Header("Моя машина", onBack, action = { TextButton(onClick = onOpen) { Text("Карточка", color = Pal.Accent) } })
         if (m == null) { Text("Эта машина больше не отмечена как твоя.", color = Pal.Muted, modifier = Modifier.padding(16.dp)); return@Column }
-        val dues = m.dues(Store.kmPerYear(c)).associateBy { it.kind }
+        KmStore.version.intValue
+        val dues = m.dues(c).associateBy { it.kind }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 PlateBadge(m.plate, big = false); Text(m.title, color = Pal.Text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
@@ -129,7 +130,8 @@ fun MyCarScreen(plate: String, onOpen: () -> Unit, onBack: () -> Unit) {
                     DueHead(m, d)
                     if (m.fee > 0) Row2("Агра в год", "${m.fee.sp()} ₪")
                     val from = d.date.minusDays(60)
-                    Text(if (LocalDate.now().isBefore(from)) "Платить и делать тест можно с ${from.dmy()} — не раньше чем за 60 дней." else "Уже можно. Сначала оплати агру, потом запишись на тест; нужна действующая страховка.",
+                    Text(if (d.days() < 0) "Не езди, пока не оформишь: штраф, и страховка может не сработать. Оплати агру, потом тест. Чтобы доехать до теста, спроси в Минтрансе продление на 48 часов."
+                        else if (LocalDate.now().isBefore(from)) "Платить и делать тест можно с ${from.dmy()} — не раньше чем за 60 дней." else "Уже можно. Сначала оплати агру, потом запишись на тест; нужна действующая страховка.",
                         color = Pal.Muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 4.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { openUrl(c, "https://www.gov.il/he/service/car_licence_renewal") }) { Text("Оплатить", color = Pal.Text) }
@@ -153,6 +155,8 @@ fun MyCarScreen(plate: String, onOpen: () -> Unit, onBack: () -> Unit) {
                 Spacer(Modifier.height(6.dp))
                 DateButton("Поставить дату", m.insurance) { v -> MyCar.update(c, plate) { it.copy(insurance = v) } }
             }
+
+            Card { SectionTitle("🏁 Пробег сейчас"); OwnData(m.plate, askHands = false) }
 
             Card {
                 SectionTitle("🔧 ТО")
@@ -189,5 +193,55 @@ fun MyCarScreen(plate: String, onOpen: () -> Unit, onBack: () -> Unit) {
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
+}
+
+/** Пробег и число рук со слов хозяина: в базе Минтранса их нет для машин до 2017 года. */
+@Composable
+fun OwnData(plate: String, askHands: Boolean) {
+    val c = LocalContext.current
+    val m = MyCar.get(c, plate) ?: return
+    val saved = KmStore.get(plate).also { KmStore.version.intValue }
+    var km by remember(saved?.km) { mutableStateOf(saved?.km?.toString() ?: "") }
+    var hands by remember(m.hands) { mutableStateOf(if (m.hands > 0) "${m.hands}" else "") }
+    val kmNew = km.toIntOrNull()?.takeIf { it > 0 && it != saved?.km }
+    val hNew = hands.toIntOrNull()?.takeIf { askHands && it > 0 && it != m.hands }
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(km, { km = it.filter(Char::isDigit).take(6) }, label = { Text("Пробег, км", fontSize = 12.sp) }, singleLine = true, modifier = Modifier.weight(1.3f),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+        if (askHands) OutlinedTextField(hands, { hands = it.filter(Char::isDigit).take(2) }, label = { Text("Рук", fontSize = 12.sp) }, singleLine = true, modifier = Modifier.weight(0.7f),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+        Button(onClick = {
+            kmNew?.let { KmStore.save(c, plate, it, "вручную", force = true) }
+            hNew?.let { v -> MyCar.update(c, plate) { it.copy(hands = v) } }
+            focus.clearFocus()
+        }, enabled = kmNew != null || hNew != null) { Text("Сохранить") }
+    }
+    if (saved != null) Text("Вписано ${java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale.US).format(java.util.Date(saved.time))}. Обновляй иногда — точнее посчитаю ТО и цену.",
+        color = Pal.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+}
+
+/** Вместо советов покупателю: что хозяину пора сделать. */
+@Composable
+fun MyTodo(r: Gov.Report, m: MyCar, onMine: () -> Unit) {
+    val c = LocalContext.current
+    KmStore.version.intValue
+    val todo = m.todo(m.dues(c)); val urgent = todo.filter { it.level > 0 }
+    Card {
+        SectionTitle(if (urgent.isEmpty()) "✅ Всё в порядке" else "Пора сделать")
+        if (urgent.isEmpty()) m.dues(c).firstOrNull()?.let { Text("Ближайшее: ${it.title.lowercase()}, ${it.date.dmy()} — ${Remind.left(it.days())}", color = Pal.Text, fontSize = 14.sp) }
+        todo.forEach { f ->
+            Row(Modifier.padding(vertical = 3.dp)) {
+                Text(when (f.level) { 2 -> "⛔"; 1 -> "⚠️"; else -> "✏️" }, fontSize = 14.sp); Spacer(Modifier.width(8.dp))
+                Text(f.text, color = when (f.level) { 2 -> Pal.Bad; 1 -> Pal.Warn; else -> Pal.Muted }, fontSize = 14.sp)
+            }
+        }
+        Button(onClick = onMine, modifier = Modifier.padding(top = 6.dp)) { Text("Сроки и оплата") }
+    }
+    if (Facts.km(r) == null || Facts.hands(r) == 0) Card {
+        SectionTitle("Впиши свои данные")
+        Text("В базе Минтранса этого нет" + if ((r.car?.optInt("shnat_yitzur") ?: 0) in 1..2016) ": машина вышла на дорогу до 2017 года." else ".", color = Pal.Muted, fontSize = 13.sp)
+        OwnData(r.plate, askHands = r.owners.isEmpty())
     }
 }

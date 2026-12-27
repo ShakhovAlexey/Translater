@@ -469,26 +469,28 @@ fun ResultScreen(plate: String, onBack: () -> Unit, onMine: () -> Unit = {}) {
                 }
                 return@Column
             }
-            key(trTick) { CarDetails(r, price, priceBusy, priceErr, onPrice = { loadPrice(r) }) }
+            key(trTick) { CarDetails(r, price, priceBusy, priceErr, onMine = onMine, onPrice = { loadPrice(r) }) }
             Spacer(Modifier.height(24.dp))
         }
     }
 }
 
 @Composable
-fun CarDetails(r: Gov.Report, price: Ai.Price?, busy: Boolean, priceErr: String?, onPrice: () -> Unit) {
+fun CarDetails(r: Gov.Report, price: Ai.Price?, busy: Boolean, priceErr: String?, onMine: () -> Unit = {}, onPrice: () -> Unit) {
     val c = LocalContext.current
     val car = r.car
     val s = { k: String -> Facts.s(car, k) }
     val m = { k: String -> Facts.s(r.model, k) }
     val tr = { v: String -> Ru.tr(c, v) }
 
-    val score = remember(r, price, Levi.version.intValue, KmStore.version.intValue) { Scoring.of(c, r, price) }
+    val mine = MyCar.get(c, r.plate)
+    val score = remember(r, price, Levi.version.intValue, KmStore.version.intValue, MyCar.version.intValue) { Scoring.of(c, r, price) }
     LaunchedEffect(r.plate, price, Levi.version.intValue, KmStore.version.intValue) {
         kotlinx.coroutines.delay(1500) // дать спросу/цене подгрузиться
         Market.record(c, r, price)
     }
-    Hero(r, score, price)
+    Hero(r, if (mine == null) score else null, price) // своей машине оценка «брать или нет» не нужна
+    if (mine != null) MyTodo(r, mine, onMine)
 
     val fl = Facts.flags(c, r)
     val nBad = fl.count { it.level == 2 }; val nWarn = fl.count { it.level == 1 }
@@ -520,7 +522,7 @@ fun CarDetails(r: Gov.Report, price: Ai.Price?, busy: Boolean, priceErr: String?
     if (car == null) return
 
     @Suppress("UNUSED_VARIABLE") val lv = Levi.version.intValue
-    Section("💰", "Цена и торг", badge = Levi.reference(c, r.plate, price)?.let { (v, src) -> (if (src == "Леви Ицхак") "Л.И. " else "≈ ") + "${v.sp()} ₪" } ?: "") {
+    Section("💰", if (mine == null) "Цена и торг" else "Цена", badge = Levi.reference(c, r.plate, price)?.let { (v, src) -> (if (src == "Леви Ицхак") "Л.И. " else "≈ ") + "${v.sp()} ₪" } ?: "") {
         PriceScale(r, price)
         LeviCard(r)
         // Цена
@@ -563,7 +565,7 @@ fun CarDetails(r: Gov.Report, price: Ai.Price?, busy: Boolean, priceErr: String?
             Text("Кнопка копирует модель и открывает мехирон — вставь в поиск.", color = Pal.Muted, fontSize = 12.sp)
         }
 
-        NegotiateCard(r)
+        if (mine == null) NegotiateCard(r)
     }
     Section("🚗", "Машина и оснащение", badge = Facts.s(car, "ramat_gimur").let { tr(it) }) {
         // Основное
@@ -602,7 +604,8 @@ fun CarDetails(r: Gov.Report, price: Ai.Price?, busy: Boolean, priceErr: String?
         // Владельцы
         Card {
             SectionTitle("👥 История владельцев")
-            if (r.owners.isEmpty()) Text("Нет данных (база есть только для частных машин с 2017 года)", color = Pal.Muted, fontSize = 14.sp)
+            if (r.owners.isEmpty() && Facts.hands(r) > 0) Row2("Рук (вписал сам)", "${Facts.hands(r)}")
+            else if (r.owners.isEmpty()) Text("Нет данных (база есть только для частных машин с 2017 года)", color = Pal.Muted, fontSize = 14.sp)
             else {
                 Text("Рук: ${Facts.hands(r)}", color = Pal.Text, fontWeight = FontWeight.SemiBold)
                 var n = 0
@@ -621,7 +624,8 @@ fun CarDetails(r: Gov.Report, price: Ai.Price?, busy: Boolean, priceErr: String?
             val fresh = Facts.noTestYet(r)
             Row2("Пробег", Facts.km(r)?.let { "${it.sp()} км" } ?: if (fresh) "техосмотра ещё не было" else "нет данных")
             Facts.kmSource(r)?.let { Text("источник: $it", color = Pal.Muted, fontSize = 12.sp) }
-            if ((r.history?.optInt("kilometer_test_aharon") ?: 0) <= 0) KmInput(r.plate, fresh)
+            if (mine != null) OwnData(r.plate, askHands = r.owners.isEmpty())
+            else if ((r.history?.optInt("kilometer_test_aharon") ?: 0) <= 0) KmInput(r.plate, fresh)
             Facts.kmPerYear(r)?.let { Row2("В среднем за год", "${it.toInt().sp()} км") }
             ModelMarketNote(r, Facts.kmPerYear(r)?.toInt())
             KmHistoryBlock(r)

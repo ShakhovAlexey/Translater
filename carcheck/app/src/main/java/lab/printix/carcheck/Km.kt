@@ -13,6 +13,7 @@ class KmInfo(val km: Int, val src: String, val time: Long)
 
 object KmStore {
     lateinit var app: Context
+    fun appOrNull(): Context? = if (::app.isInitialized) app else null
     val version = androidx.compose.runtime.mutableIntStateOf(0)
 
     fun get(plate: String): KmInfo? = try {
